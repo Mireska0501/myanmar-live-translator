@@ -55,7 +55,7 @@ ffmpeg -version | head -1   # မရှိရင်: brew install ffmpeg
 ```bash
 gh auth status || gh auth login
 cd <workspace>
-gh repo clone <owner>/live_subtitle      # private repo — owner/repo ကို user ဆီက ရယူပါ
+gh repo clone kowinhtike/live_subtitle      # private repo
 cd live_subtitle
 ```
 
