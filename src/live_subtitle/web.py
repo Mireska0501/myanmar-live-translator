@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import queue
 import subprocess
 import sys
@@ -15,58 +16,184 @@ PAGE = """<!doctype html>
 <html lang="my">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Burmese audio</title>
-<style>body{background:#111;color:#fff;font:18px system-ui;display:grid;
-place-items:center;height:100vh;margin:0}div{text-align:center}button{padding:12px 22px;
-border-radius:10px;border:1px solid #666;background:#222;color:#fff;cursor:pointer;font-size:17px}
-#status{margin-top:14px;color:#9c9;font-size:15px;min-height:22px}</style></head>
-<body><div>
-<button id="go">Play Burmese audio</button>
-<div id="status">အသံ ဖွင့်ဖို့ ခလုတ်ကို နှိပ်ပါ</div>
-</div><script>
+<style>html,body{margin:0;height:100%;background:#111;color:#fff;font:18px system-ui;overflow:hidden}
+#subtitle{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
+padding:5vh 5vw;box-sizing:border-box;text-align:center;
+font-family:"Myanmar Sans Pro",system-ui,sans-serif;font-size:34px;font-weight:500;line-height:1.55;
+color:#fff;text-shadow:0 2px 8px #000;pointer-events:none;white-space:pre-wrap;overflow-wrap:anywhere}
+#controls{position:fixed;left:0;right:0;bottom:20px;display:flex;flex-direction:column;
+align-items:center;gap:8px;z-index:2}
+#status{color:#9c9;font-size:14px;min-height:18px;opacity:.8;text-align:center}
+#reconnect{position:fixed;top:12px;right:12px;z-index:3;padding:8px 12px;border-radius:9px;
+border:1px solid #555;background:rgba(34,34,34,.75);color:#ddd;font-size:13px;cursor:pointer;opacity:.7}</style></head>
+<body><div id="subtitle"></div>
+<button id="reconnect" title="Restart audio connection">↻ Restart connection</button>
+<div id="controls"><div id="status"></div></div>
+<script>
 const SR = 24000;
-let ctx = null, at = 0;
-async function start() {
-  const go = document.getElementById('go');
-  const status = document.getElementById('status');
-  go.disabled = true;
-  status.textContent = 'အသံ stream ရနေပြီ …';
-  ctx = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: SR });
-  await ctx.resume();
+const statusEl = document.getElementById('status');
+const subtitleEl = document.getElementById('subtitle');
+let ctx = null, at = 0, running = false, retryTimer = null, generation = 0, streamAbort = null;
+
+async function start(force) {
+  if (running && !force) return;
+  generation += 1;
+  const myGen = generation;
+  if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
+  if (streamAbort) { try { streamAbort.abort(); } catch (error) {} streamAbort = null; }
+  const oldCtx = ctx; ctx = null;
+  if (oldCtx) { try { await oldCtx.close(); } catch (error) {} }
+  running = true;
+  statusEl.textContent = '';
+  const controller = new AbortController();
+  streamAbort = controller;
+  const audio = new (window.AudioContext || window.webkitAudioContext)({ sampleRate: SR });
+  ctx = audio;
+  audio.resume().catch(() => {});
+  // Browsers only let audio start from a user gesture; give resume() a moment.
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  if (myGen !== generation) return;
+  if (audio.state !== 'running') {
+    running = false;
+    try { await audio.close(); } catch (error) {}
+    if (ctx === audio) ctx = null;
+    statusEl.textContent = 'မျက်နှာပြင်ကို တစ်ချက်တို့ပါ — အသံ စပါမယ်';
+    return;
+  }
+  at = 0;
+  keepAwake();
   let response;
-  try { response = await fetch('/pcm'); }
-  catch (error) { status.textContent = 'server နဲ့ မဆက်သွယ်နိုင်ပါ'; go.disabled = false; return; }
+  try { response = await fetch('/pcm', {cache: 'no-store', signal: controller.signal}); }
+  catch (error) { if (myGen === generation) { running = false; scheduleRetry(myGen); } return; }
+  if (myGen !== generation) return;
   const reader = response.body.getReader();
   let carry = new Uint8Array(0);
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) break;
-    let bytes = value;
-    if (carry.length) {
-      const merged = new Uint8Array(carry.length + bytes.length);
-      merged.set(carry); merged.set(bytes, carry.length);
-      bytes = merged; carry = new Uint8Array(0);
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (myGen !== generation) return;
+      let bytes = value;
+      if (carry.length) {
+        const merged = new Uint8Array(carry.length + bytes.length);
+        merged.set(carry); merged.set(bytes, carry.length);
+        bytes = merged; carry = new Uint8Array(0);
+      }
+      if (bytes.length % 2) {
+        carry = bytes.slice(bytes.length - 1);
+        bytes = bytes.slice(0, bytes.length - 1);
+      }
+      if (!bytes.length) continue;
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const count = bytes.length / 2;
+      const samples = new Float32Array(count);
+      for (let i = 0; i < count; i++) samples[i] = view.getInt16(i * 2, true) / 32768;
+      const buffer = audio.createBuffer(1, count, SR);
+      buffer.copyToChannel(samples, 0);
+      const source = audio.createBufferSource();
+      source.buffer = buffer;
+      source.connect(audio.destination);
+      const startAt = Math.max(at, audio.currentTime + 0.03);
+      source.start(startAt);
+      at = startAt + buffer.duration;
     }
-    if (bytes.length % 2) {
-      carry = bytes.slice(bytes.length - 1);
-      bytes = bytes.slice(0, bytes.length - 1);
-    }
-    if (!bytes.length) continue;
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const count = bytes.length / 2;
-    const samples = new Float32Array(count);
-    for (let i = 0; i < count; i++) samples[i] = view.getInt16(i * 2, true) / 32768;
-    const buffer = ctx.createBuffer(1, count, SR);
-    buffer.copyToChannel(samples, 0);
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
-    source.connect(ctx.destination);
-    const startAt = Math.max(at, ctx.currentTime + 0.03);
-    source.start(startAt);
-    at = startAt + buffer.duration;
-  }
-  status.textContent = 'stream ရပ်သွားပါပြီ';
+  } catch (error) {}
+  if (myGen !== generation) return;
+  running = false;
+  scheduleRetry(myGen);
 }
-document.getElementById('go').onclick = start;
+
+function scheduleRetry(myGen) {
+  if (myGen !== generation) return;
+  statusEl.textContent = 'stream ပြန်ချိတ်နေတယ် …';
+  if (retryTimer) clearTimeout(retryTimer);
+  retryTimer = setTimeout(() => { retryTimer = null; start(false); }, 1500);
+}
+
+function restartConnection() {
+  keepAwake();
+  start(true);
+}
+
+document.getElementById('reconnect').addEventListener('click', (event) => {
+  event.stopPropagation();
+  restartConnection();
+});
+document.addEventListener('pointerdown', (event) => {
+  if (event.target && event.target.closest && event.target.closest('#reconnect')) return;
+  keepAwake();
+  if (!running) start(false);
+});
+document.addEventListener('keydown', () => { keepAwake(); if (!running) start(false); });
+document.addEventListener('touchstart', (event) => {
+  if (event.target && event.target.closest && event.target.closest('#reconnect')) return;
+  keepAwake();
+  if (!running) start(false);
+}, {passive: true});
+
+// Keep the listening device awake while this page is open: Screen Wake Lock
+// where available (https/localhost), else a tiny hidden looping video (works
+// on LAN http too, where wakeLock is unavailable).
+let wakeLock = null, awakeVideo = null;
+async function keepAwake() {
+  try {
+    if ('wakeLock' in navigator) {
+      if (!wakeLock) {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeLock.addEventListener('release', () => { wakeLock = null; });
+      }
+      return;
+    }
+  } catch (error) {}
+  try {
+    if (awakeVideo) {
+      if (awakeVideo.paused) awakeVideo.play().catch(() => {});
+      return;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = 2; canvas.height = 2;
+    const painter = canvas.getContext('2d');
+    painter.fillStyle = '#000'; painter.fillRect(0, 0, 2, 2);
+    setInterval(() => {
+      painter.fillStyle = painter.fillStyle === '#000' ? '#010101' : '#000';
+      painter.fillRect(0, 0, 2, 2);
+    }, 500);
+    const video = document.createElement('video');
+    video.muted = true; video.playsInline = true; video.loop = true; video.autoplay = true;
+    video.setAttribute('muted', ''); video.setAttribute('playsinline', '');
+    video.style.cssText = 'position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0.01;pointer-events:none';
+    if (canvas.captureStream) video.srcObject = canvas.captureStream(2);
+    document.body.appendChild(video);
+    const played = video.play();
+    if (played && played.catch) played.catch(() => {});
+    awakeVideo = video;
+  } catch (error) {}
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    keepAwake();
+    pollSubtitle();
+    if (ctx && ctx.state === 'suspended' && running) ctx.resume().catch(() => {});
+  }
+});
+
+// Show the Burmese sentence TTS is currently speaking, centered on screen.
+let subtitleSeq = -1;
+async function pollSubtitle() {
+  try {
+    const response = await fetch('/subtitle', {cache: 'no-store'});
+    if (!response.ok) return;
+    const data = await response.json();
+    if (data.seq !== subtitleSeq) {
+      subtitleSeq = data.seq;
+      subtitleEl.textContent = data.text || '';
+    }
+  } catch (error) {}
+}
+setInterval(pollSubtitle, 200);
+pollSubtitle();
+keepAwake();
+start(false);
 </script></body></html>"""
 
 
@@ -80,6 +207,19 @@ class StreamHub:
         self.lock = threading.Lock()
         self.speed = max(0.5, min(2.0, speed))
         self.on_subscribe = on_subscribe
+        self.text = ""
+        self.text_seq = 0
+        self.closed = False
+
+    def set_text(self, text: str) -> None:
+        """Remember the Burmese sentence TTS is currently speaking."""
+        with self.lock:
+            self.text = text
+            self.text_seq += 1
+
+    def snapshot_text(self) -> tuple[str, int]:
+        with self.lock:
+            return self.text, self.text_seq
 
     def subscribe(self) -> queue.Queue[bytes]:
         subscriber: queue.Queue[bytes] = queue.Queue(maxsize=20)
@@ -103,6 +243,21 @@ class StreamHub:
             except queue.Full:
                 pass
 
+    def next_chunk(self, subscriber: queue.Queue[bytes]) -> bytes | None:
+        """Wait up to 0.5 s for the next chunk; None means the hub was closed."""
+        while not self.closed:
+            try:
+                return subscriber.get(timeout=0.5)
+            except queue.Empty:
+                continue
+        return None
+
+    def close(self) -> None:
+        """End every active stream so browsers reconnect to the next session."""
+        with self.lock:
+            self.closed = True
+            self.subscribers.clear()
+
 
 class StreamHandler(BaseHTTPRequestHandler):
     hub: StreamHub = StreamHub()
@@ -119,10 +274,23 @@ class StreamHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(encoded)
 
+    def _json(self, payload: dict[str, Any]) -> None:
+        encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(encoded)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(encoded)
+
     def do_GET(self) -> None:
         path = self.path.split("?", 1)[0]
         if path in {"/", "/index.html"}:
             self._html(PAGE)
+            return
+        if path == "/subtitle":
+            text, seq = self.hub.snapshot_text()
+            self._json({"text": text, "seq": seq})
             return
         if path == "/pcm":
             self._pcm_stream()
@@ -147,7 +315,9 @@ class StreamHandler(BaseHTTPRequestHandler):
         if self.hub.speed == 1.0:
             try:
                 while True:
-                    pcm = subscriber.get()
+                    pcm = self.hub.next_chunk(subscriber)
+                    if pcm is None:
+                        break
                     self.wfile.write(pcm)
                     self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError, OSError):
@@ -177,11 +347,18 @@ class StreamHandler(BaseHTTPRequestHandler):
         def feed() -> None:
             try:
                 while True:
-                    pcm = subscriber.get()
+                    pcm = self.hub.next_chunk(subscriber)
+                    if pcm is None:
+                        break
                     encoder.stdin.write(pcm)
                     encoder.stdin.flush()
             except (BrokenPipeError, OSError, EOFError):
                 pass
+            finally:
+                try:
+                    encoder.stdin.close()
+                except OSError:
+                    pass
 
         threading.Thread(target=feed, daemon=True, name="pcm-feeder").start()
         try:
@@ -231,11 +408,18 @@ class StreamHandler(BaseHTTPRequestHandler):
         def feed() -> None:
             try:
                 while True:
-                    pcm = subscriber.get()
+                    pcm = self.hub.next_chunk(subscriber)
+                    if pcm is None:
+                        break
                     encoder.stdin.write(pcm)
                     encoder.stdin.flush()
             except (BrokenPipeError, OSError, EOFError):
                 pass
+            finally:
+                try:
+                    encoder.stdin.close()
+                except OSError:
+                    pass
 
         feeder = threading.Thread(target=feed, daemon=True, name="stream-feeder")
         feeder.start()
@@ -282,11 +466,17 @@ def start_server(
 
 
 class StreamTTSWorker:
-    """Synthesizes Burmese speech and pushes it into the audio stream."""
+    """Synthesizes Burmese speech and pushes it into the audio stream and/or local speakers."""
 
-    def __init__(self, hub: StreamHub, speaker: HowardSpeaker) -> None:
+    def __init__(
+        self,
+        hub: StreamHub | None,
+        speaker: HowardSpeaker,
+        local: Any | None = None,
+    ) -> None:
         self.hub = hub
         self.speaker = speaker
+        self.local = local
         self.queue: queue.Queue[str] = queue.Queue(maxsize=3)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
@@ -315,8 +505,18 @@ class StreamTTSWorker:
             except queue.Empty:
                 continue
             try:
-                for pcm, _ in self.speaker.synthesize_stream(text):
-                    self.hub.publish(pcm)
+                spoken = False
+                for pcm, rate in self.speaker.synthesize_stream(text):
+                    if not spoken:
+                        # First audio chunk of this sentence: show its text on the
+                        # web audio page (the floating overlay stays realtime).
+                        if self.hub is not None:
+                            self.hub.set_text(text)
+                        spoken = True
+                    if self.hub is not None:
+                        self.hub.publish(pcm)
+                    if self.local is not None:
+                        self.local.write(pcm, rate)
             except Exception as exc:
                 print(f"Stream TTS error: {exc}", flush=True)
             finally:
@@ -333,5 +533,7 @@ class StreamTTSWorker:
 
     def stop(self, wait: bool = False, timeout: float = 90.0) -> None:
         self._stop.set()
+        if self.local is not None:
+            self.local.close()
         if wait and self._thread is not None:
             self._thread.join(timeout=timeout)

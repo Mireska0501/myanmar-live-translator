@@ -15,7 +15,7 @@ from .capture import (
     list_devices,
 )
 from .dedup import dedup_text
-from .translator import Translator, TranslatorError
+from .translator import Translator, TranslatorError, warm_burmese
 from .tts import HowardSpeaker
 from .ui import SubtitleWindow, SubtitleWindowError
 from .vad import UtteranceChunker, pcm_rms
@@ -68,6 +68,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=1.25,
         help="playback speed of the Burmese audio stream (default 1.25x, pitch preserved)",
     )
+    parser.add_argument(
+        "--gui",
+        action="store_true",
+        help="open the Gradio web UI (start/stop, live subtitles, options)",
+    )
     return parser
 
 
@@ -114,9 +119,12 @@ def run(
     translator: Any | None = None,
     window: Any | None = None,
     stream_worker: Any | None = None,
+    should_stop: Callable[[], bool] | None = None,
 ) -> None:
     previous = ""
     for pcm in source.frames():
+        if should_stop is not None and should_stop():
+            return
         if on_level is not None:
             on_level(pcm_rms(pcm))
         for chunk in chunker.feed(pcm):
@@ -157,6 +165,7 @@ def _handle_chunk(
         try:
             translated = translator.translate(text)
             if translated:
+                translated = warm_burmese(translated)
                 emit(f"[{stamp}] MY: {translated}")
         except Exception as exc:
             emit(f"[{stamp}] translation error: {exc}")
@@ -169,6 +178,10 @@ def _handle_chunk(
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.gui:
+        from .gui import launch
+
+        return launch()
     if args.list_devices:
         for index, info in enumerate(list_devices()):
             print(f"{index}: {info.get('name')}  in={info.get('max_input_channels')}")

@@ -1,7 +1,15 @@
+import time
+
 import numpy as np
 import sounddevice
 
-from live_subtitle.tts import TTSWorker, _trim, local_output_device
+from live_subtitle.tts import (
+    LocalSpeakerSink,
+    TTSWorker,
+    _trim,
+    local_output_device,
+    resample_pcm,
+)
 
 
 class FakeSpeaker:
@@ -59,3 +67,67 @@ def test_worker_drops_oldest_when_full():
     worker.submit("two")
     worker.stop(wait=True)
     assert "two" in speaker.spoken
+
+
+def test_resample_pcm_scales_sample_count():
+    pcm = b"\x00\x20" * 1200  # 1200 samples
+    up = resample_pcm(pcm, 24_000, 48_000)
+    down = resample_pcm(pcm, 48_000, 24_000)
+    assert len(up) == 2400 * 2
+    assert len(down) == 600 * 2
+    assert resample_pcm(pcm, 24_000, 24_000) == pcm
+
+
+def test_local_speaker_sink_keeps_one_stream_and_resamples(monkeypatch):
+    created = []
+
+    class FakeStream:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            self.writes = []
+            self.started = False
+            self.closed = False
+
+        def start(self):
+            self.started = True
+
+        def write(self, data):
+            # sounddevice int16 OutputStream rejects raw bytes; must be an int16 array.
+            assert isinstance(data, np.ndarray) and data.dtype == np.int16
+            self.writes.append(data.tobytes())
+
+        def stop(self):
+            pass
+
+        def close(self):
+            self.closed = True
+
+    def fake_stream(**kwargs):
+        stream = FakeStream(**kwargs)
+        created.append(stream)
+        return stream
+
+    monkeypatch.setattr(
+        sounddevice, "query_devices", lambda device, kind: {"default_samplerate": 48_000}
+    )
+    monkeypatch.setattr(sounddevice, "OutputStream", fake_stream)
+
+    sink = LocalSpeakerSink(device=6)
+    chunk = b"\x00\x20" * 1200  # 1200 samples @ 24 kHz
+    sink.write(chunk, 24_000)
+    sink.write(chunk, 24_000)
+    deadline = time.time() + 2
+    while time.time() < deadline:
+        if created and sum(len(w) for w in created[0].writes) >= 9600:
+            break
+        time.sleep(0.02)
+    sink.close()
+    sink.write(chunk, 24_000)  # ignored after close
+
+    assert len(created) == 1  # one persistent stream, no reopen per chunk
+    stream = created[0]
+    assert stream.kwargs["device"] == 6
+    assert stream.kwargs["samplerate"] == 48_000
+    assert stream.kwargs["latency"] == "high"
+    assert stream.started and stream.closed
+    assert sum(len(w) for w in stream.writes) == 9600  # 2 chunks * 2400 samples * 2 bytes

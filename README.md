@@ -32,6 +32,29 @@ brew install --cask blackhole-2ch
 
 ## အသုံးပြုနည်း
 
+**Gradio web UI** (browser ကနေ Start/Stop, live subtitle, options အားလုံး):
+
+```bash
+./run.sh --gui
+```
+
+`http://127.0.0.1:7860/` ဖွင့်လာမယ် — Source (**System audio / BlackHole**, **Microphone**) ရွေး၊ **▶ Start** နှိပ်။
+Run နေစဉ် button က **■ Stop** ဖြစ်သွားမယ် (toggle button တစ်ခုတည်း) — ပြန်နှိပ်ရင် ရပ်မယ်။
+Start နှိပ်ပြီးရင် Translator → ASR → Howard TTS ကို **အရင်တင်ပြီးမှ** capture စတယ် (status မှာ အဆင့်တိုင်း ပြမယ်၊ ပထမအကြိမ် ~20–40s ကြာနိုင်တယ်) — ဒါကြောင့် ပထမဆုံးစာကြောင်းတွေကတည်းက ဘာသာပြန်ပြီး အသံထွက်ပါတယ်။
+System audio က စက်ထဲက ထွက်နေတဲ့ အသံအားလုံးကို ဖမ်းတာမို့ Chrome ပဲမဟုတ်ဘဲ VLC, QuickTime စတဲ့ player တွေနဲ့ ဖွင့်ထားတာလည်း ရတယ်။
+**Microphone** ရွေးရင် mic input dropdown ပေါ်လာမယ် — `Auto (system default input)` ဒါမှမဟုတ် စက်မှာ ရှိတဲ့ mic တစ်ခ်ခု (iPhone Microphone, MacBook Air Microphone စသည်) ကို ရွေးလို့ရတယ်။
+Options ထဲမှာ English only, floating window နဲ့ **Audio output** (မြန်မာအသံထွက်ပေါက်) ရွေးလို့ရတယ်:
+- **Off** — စာသားပဲ
+- **Browser Stream (LAN page)** — **default** — Howard TTS ကို `/pcm` LAN page ကနေ နားထောင် (`http://<Mac-IP>:8765/`)
+- **Speakers (Mac local output)** — Mac ရဲ့ output device ကနေ တိုက်ရိုက်ထုတ် (MacBook Air Speakers, AirPods, Bluetooth speaker စသည် — speaker dropdown နဲ့ ရွေး၊ 🔄 refresh နှိပ်ရင် အသစ်ထိုးထားတဲ့ device ပေါ်လာမယ်)
+- **Both** — Stream + Speakers နှစ်ခုလုံး
+- Speaker list မှာ BlackHole/Multi-Output ကို ရည်ရွယ်ချက်ရှိရှိ ဖယ်ထားတယ် (TTS အသံ ပြန်ဖမ်းမိတာ မဖြစ်ရအောင်)
+- **🔄 Refresh device list (mic + speakers)** button — AirPods/Bluetooth/mic အသစ်ထိုးပြီး စာရင်း မပြင်ရင် နှိပ်ပါ (mic/speaker dropdown တစ်ခုချင်းစီမှာလည်း refresh button ရှိတယ်)
+- TTS speed slider က Browser Stream အတွက်ပဲ (Speakers က natural speed)
+Audio stream ဖွင့်ထားရင် LAN device အတွက် URL (`http://<Mac-IP>:8765/`) ကို page မှာ ပြပေးမယ်။
+LAN page ဖွင့်လိုက်တာနဲ့ အသံကို auto-play စမ်းမယ် (ခလုတ် မပါ) — browser က autoplay တားထားရင် မျက်နှာပြင်ကို တစ်ချက်တို့ရုံနဲ့ စဖွင့်မယ်။ စာသားက screen အလယ်မှာ ပြမယ်။ ဖုန်း screen မပိတ်အောင် wake lock ထိန်းထားပြီး Mac ဘက်မှာ session run နေစဉ် `caffeinate` နဲ့ နိုးနေစေမယ် (screen ပိတ်လည်း အသံ stream ဆက်ရမယ်)။
+ဘာသာပြန်စာကြောင်း **အဆုံး** က `သည်` (ဥပမာ `...သည်။` သို့မဟုတ် `...သည်`) ကို `ပါတယ်` အလိုအလျောက် အစားထိုးပေးတယ် (စာသား၊ floating subtitle နဲ့ TTS အားလုံးမှာ) — စာဖတ်သံမဟုတ်ဘဲ နားထောင်ရ ပိုနွေးထွေးတယ်။ စာကြောင်းအလယ်က `သည်` တို့၊ `သည်း`/`သည့်` တို့ကိုတော့ မထိဘူး။
+
 BlackHole ကနေ တိုက်ရိုက်ဖမ်းပြီး **English + မြန်မာ** ထုတ်ရန်:
 
 ```bash

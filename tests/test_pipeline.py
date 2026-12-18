@@ -68,6 +68,51 @@ def test_run_emits_english_and_burmese(tmp_path):
     assert streamed == ["ထဲမှာ နာရီတစ်လုံး ထားထားတယ်။"]
 
 
+def test_run_warms_written_burmese_before_emit_window_and_tts():
+    class FakeTranscriber:
+        def transcribe(self, pcm: bytes) -> str:
+            return "He goes to school."
+
+    class FakeTranslator:
+        def translate(self, text: str) -> str:
+            return "သူ ကျောင်းသွားသည်။"
+
+    streamed = []
+
+    class FakeStream:
+        def warm(self) -> None:
+            pass
+
+        def submit(self, text: str) -> None:
+            streamed.append(text)
+
+    shown = []
+
+    class FakeWindow:
+        def show(self, english: str, burmese: str) -> None:
+            shown.append((english, burmese))
+
+    class FakeSource:
+        def frames(self):
+            yield b"\x00\x00" * 1600
+            yield (b"\x00\x20" * 1600) * 30
+            yield b"\x00\x00" * 8000
+
+    emitted = []
+    run(
+        FakeSource(),
+        UtteranceChunker(min_seconds=0.1, silence_ms=200),
+        FakeTranscriber(),
+        emit=emitted.append,
+        translator=FakeTranslator(),
+        window=FakeWindow(),
+        stream_worker=FakeStream(),
+    )
+    assert any("MY: သူ ကျောင်းသွားပါတယ်။" in line for line in emitted)
+    assert shown == [("He goes to school.", "သူ ကျောင်းသွားပါတယ်။")]
+    assert streamed == ["သူ ကျောင်းသွားပါတယ်။"]
+
+
 def test_run_emits_transcript_lines(tmp_path):
     pcm = b"\x00\x00" * 3200 + (b"\x00\x20" * 3200) * 40 + b"\x00\x00" * 3200
     path = tmp_path / "clip.wav"

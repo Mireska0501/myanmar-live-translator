@@ -62,6 +62,111 @@ def local_output_device() -> int | None:
     return None
 
 
+def resample_pcm(pcm: bytes, from_rate: int, to_rate: int) -> bytes:
+    """Linearly resample 16-bit mono PCM to another sample rate."""
+    if from_rate == to_rate or not pcm:
+        return pcm
+    samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
+    if samples.size == 0:
+        return pcm
+    count = max(1, int(round(samples.size * to_rate / from_rate)))
+    indices = np.linspace(0, samples.size - 1, count)
+    out = np.interp(indices, np.arange(samples.size), samples).astype(np.float32)
+    return np.clip(out, -32768, 32767).astype("<i2").tobytes()
+
+
+class LocalSpeakerSink:
+    """Plays streaming PCM chunks on one local output device (AirPods, Bluetooth, speakers).
+
+    A single OutputStream stays open across sentences (no open/close clicks or
+    gaps), chunks are resampled to the device's native rate (Bluetooth outputs
+    usually run at 48 kHz or 44.1 kHz), and a high-latency buffer keeps
+    Bluetooth links from underrunning.
+    """
+
+    def __init__(self, device: int | None = None) -> None:
+        self.device = device
+        self.rate = SAMPLE_RATE
+        self._stream: Any | None = None
+        self._queue: queue.Queue[bytes | None] = queue.Queue()
+        self._thread: threading.Thread | None = None
+        self._started = False
+        self._closed = False
+        self._lock = threading.Lock()
+
+    def _start(self) -> None:
+        with self._lock:
+            if self._started or self._closed:
+                return
+            import sounddevice as sd
+
+            info = sd.query_devices(self.device, "output")
+            self.rate = int(info.get("default_samplerate", SAMPLE_RATE)) or SAMPLE_RATE
+            self._stream = sd.OutputStream(
+                device=self.device,
+                samplerate=self.rate,
+                channels=1,
+                dtype="int16",
+                latency="high",
+            )
+            self._stream.start()
+            self._thread = threading.Thread(
+                target=self._pump, daemon=True, name="local-speaker"
+            )
+            self._thread.start()
+            self._started = True
+
+    def _pump(self) -> None:
+        while True:
+            chunk = self._queue.get()
+            if chunk is None:
+                return
+            stream = self._stream
+            if stream is None:
+                continue
+            try:
+                # OutputStream was opened with dtype="int16", so it needs an
+                # int16 array, not raw bytes.
+                stream.write(np.frombuffer(chunk, dtype="<i2"))
+            except Exception as exc:
+                print(f"Speaker playback error: {exc}", flush=True)
+
+    def write(self, pcm: bytes, rate: int) -> None:
+        if not pcm or self._closed:
+            return
+        try:
+            self._start()
+        except Exception as exc:
+            print(f"Speaker output unavailable: {exc}", flush=True)
+            return
+        if self._closed:
+            return
+        self._queue.put(resample_pcm(pcm, rate, self.rate))
+
+    def close(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            started = self._started
+            self._started = False
+            stream = self._stream
+            self._stream = None
+            thread = self._thread
+            self._thread = None
+        if not started:
+            return
+        self._queue.put(None)
+        if thread is not None:
+            thread.join(timeout=2.0)
+        if stream is not None:
+            try:
+                stream.stop()
+                stream.close()
+            except Exception:
+                pass
+
+
 def _trim(samples: np.ndarray, rate: int) -> np.ndarray:
     """Keep sustained speech, drop low-level trailing blips, add 8 ms fades."""
     if samples.size == 0:
@@ -170,14 +275,23 @@ class HowardSpeaker:
         pcm, rate = self.synthesize(text)
         if not pcm:
             return 0.0
+        target_rate = rate
+        try:
+            info = sd.query_devices(self.device, "output")
+            target_rate = int(info.get("default_samplerate", rate)) or rate
+        except Exception:
+            target_rate = rate
+        data = np.frombuffer(
+            resample_pcm(pcm, rate, target_rate), dtype="<i2"
+        )
         with sd.OutputStream(
             device=self.device,
-            samplerate=rate,
+            samplerate=target_rate,
             channels=1,
             dtype="int16",
         ) as stream:
-            stream.write(np.frombuffer(pcm, dtype="<i2"))
-        return len(pcm) / 2 / rate
+            stream.write(data)
+        return data.size / target_rate
 
 
 class TTSWorker:
@@ -194,6 +308,10 @@ class TTSWorker:
             return
         self._thread = threading.Thread(target=self._run, daemon=True, name="tts-worker")
         self._thread.start()
+
+    def warm(self) -> None:
+        """Begin loading the voice model in the background (same as start)."""
+        self.start()
 
     def _run(self) -> None:
         try:

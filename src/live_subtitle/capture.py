@@ -104,6 +104,23 @@ def list_devices() -> list[dict]:
     return list(sd.query_devices())
 
 
+def reload_devices() -> list[dict]:
+    """Re-enumerate audio devices.
+
+    PortAudio keeps the CoreAudio device list it saw at start-up, so AirPods /
+    Bluetooth devices connected later only show up after PortAudio is
+    re-initialized.  Only call this while no audio stream is open.
+    """
+    import sounddevice as sd
+
+    try:
+        sd._terminate()
+        sd._initialize()
+    except Exception:
+        pass
+    return list_devices()
+
+
 def find_device(name_part: str = "blackhole") -> int | None:
     """Return the first input device whose name contains ``name_part``."""
     for index, info in enumerate(list_devices()):

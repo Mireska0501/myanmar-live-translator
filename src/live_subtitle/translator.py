@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import select
 import subprocess
 import time
@@ -26,6 +27,22 @@ def model_path() -> Path:
 
 class TranslatorError(RuntimeError):
     """Raised when the VoxNexus process cannot translate."""
+
+
+_WRITTEN_ENDING = re.compile(r"သည်(\s*။|\s*$)")
+
+
+def warm_burmese(text: str) -> str:
+    """Soften written-style sentence endings: final "သည်" -> "ပါတယ်".
+
+    VoxNexus often ends sentences with formal written "သည်။"; spoken
+    "ပါတယ်။" sounds warmer in the subtitle and in Howard TTS.  Only the
+    sentence-ending "သည်" (followed by "။" or end of text) is replaced;
+    "သည်" in the middle of a sentence stays as is.
+    """
+    if not text:
+        return text
+    return _WRITTEN_ENDING.sub(r"ပါတယ်\1", text)
 
 
 class Translator:

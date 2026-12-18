@@ -1,3 +1,4 @@
+import json
 import time
 import urllib.error
 import urllib.request
@@ -40,6 +41,30 @@ def test_stream_worker_publishes_pcm():
     assert speaker.texts == ["မင်္ဂလာပါ"]
     assert subscriber.get_nowait() == b"\x00\x20" * 1200
     assert subscriber.get_nowait() == b"\x00\x20" * 1200
+
+
+def test_stream_worker_forwards_chunks_to_local_sink_without_hub():
+    class FakeLocal:
+        def __init__(self) -> None:
+            self.chunks: list[tuple[bytes, int]] = []
+            self.closed = False
+
+        def write(self, pcm: bytes, rate: int) -> None:
+            self.chunks.append((pcm, rate))
+
+        def close(self) -> None:
+            self.closed = True
+
+    local = FakeLocal()
+    worker = StreamTTSWorker(None, FakeSpeaker(), local=local)
+    worker.start()
+    worker.submit("မင်္ဂလာပါ")
+    deadline = time.time() + 5
+    while len(local.chunks) < 2 and time.time() < deadline:
+        time.sleep(0.05)
+    worker.stop()
+    assert local.chunks == [(b"\x00\x20" * 1200, 24_000)] * 2
+    assert local.closed
 
 
 def test_worker_publishes_chunks_before_generation_finishes():
@@ -85,11 +110,45 @@ def test_stream_speed_is_clamped():
 
 
 def test_page_uses_low_latency_pcm_web_audio():
-    assert "fetch('/pcm')" in PAGE
+    assert "fetch('/pcm" in PAGE
     assert "AudioContext" in PAGE
     assert "<audio" not in PAGE
     assert "EventSource" not in PAGE
     assert "SagaSynthesizer" not in PAGE
+
+
+def test_page_shows_spoken_subtitle():
+    assert 'id="subtitle"' in PAGE
+    assert "fetch('/subtitle'" in PAGE
+
+
+def test_subtitle_endpoint_returns_current_spoken_text():
+    hub = StreamHub()
+    server = start_server(hub, host="127.0.0.1", port=0)
+    try:
+        port = server.server_address[1]
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/subtitle", timeout=10) as response:
+            assert response.headers.get_content_type() == "application/json"
+            data = json.loads(response.read().decode("utf-8"))
+        assert data == {"text": "", "seq": 0}
+        hub.set_text("မင်္ဂလာပါ")
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/subtitle", timeout=10) as response:
+            data = json.loads(response.read().decode("utf-8"))
+        assert data == {"text": "မင်္ဂလာပါ", "seq": 1}
+    finally:
+        server.shutdown()
+
+
+def test_worker_publishes_spoken_text_on_first_chunk():
+    hub = StreamHub()
+    worker = StreamTTSWorker(hub, FakeSpeaker())
+    worker.start()
+    worker.submit("မင်္ဂလာပါ")
+    deadline = time.time() + 5
+    while hub.snapshot_text()[0] != "မင်္ဂလာပါ" and time.time() < deadline:
+        time.sleep(0.05)
+    worker.stop()
+    assert hub.snapshot_text() == ("မင်္ဂလာပါ", 1)
 
 
 def test_pcm_stream_returns_raw_audio_bytes():
@@ -129,3 +188,67 @@ def test_http_stream_returns_audio_bytes():
             assert len(response.read(1024)) > 0
     finally:
         server.shutdown()
+
+
+def test_page_autoplays_and_recovers_from_screen_off():
+    assert "start(false);\n</script>" in PAGE
+    assert "wakeLock" in PAGE
+    assert "captureStream" in PAGE
+    assert "visibilitychange" in PAGE
+    assert "scheduleRetry" in PAGE
+    assert "pointerdown" in PAGE
+
+
+def test_page_subtitle_is_centered_on_screen():
+    assert "#subtitle{position:fixed;inset:0;display:flex;align-items:center;justify-content:center" in PAGE
+    assert "bottom:5vh" not in PAGE
+
+
+def test_page_has_no_play_button_and_tap_anywhere_starts_audio():
+    assert '<button id="go"' not in PAGE
+    assert "အသံဖွင့်ရန်</button>" not in PAGE
+    assert 'id="reconnect"' in PAGE
+    assert "pointerdown" in PAGE
+    assert "touchstart" in PAGE
+
+
+def test_page_has_restart_connection_control_and_reconnect_generation():
+    assert "Restart connection" in PAGE
+    assert "restartConnection" in PAGE
+    assert "AbortController" in PAGE
+    assert "myGen !== generation" in PAGE
+    assert "scheduleRetry" in PAGE
+
+
+def test_hub_close_ends_active_pcm_stream():
+    hub = StreamHub()
+    server = start_server(hub, host="127.0.0.1", port=0)
+    try:
+        port = server.server_address[1]
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/pcm", timeout=10) as response:
+            hub.publish(b"\x00\x20" * 9600)
+            assert response.read(14400) == b"\x00\x00" * 7200
+            assert response.read(19200) == b"\x00\x20" * 9600
+            hub.close()
+            assert response.read(1024) == b""
+    finally:
+        hub.close()
+        server.shutdown()
+        server.server_close()
+
+
+def test_audio_server_can_rebind_same_port_after_close():
+    hub = StreamHub()
+    server = start_server(hub, host="127.0.0.1", port=0)
+    port = server.server_address[1]
+    hub.close()
+    server.shutdown()
+    server.server_close()
+    hub2 = StreamHub()
+    server2 = start_server(hub2, host="127.0.0.1", port=port)
+    try:
+        assert server2.server_address[1] == port
+    finally:
+        hub2.close()
+        server2.shutdown()
+        server2.server_close()
