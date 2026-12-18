@@ -108,6 +108,10 @@ LAN ထဲက စက်ကနေ `http://<ဒီ-Mac ရဲ့-LAN-IP>:8765/` �
 - `--web` / `--web-host` / `--web-port` — audio-only LAN stream
 - `--tts-speed` (default `1.25`) — မြန်မာအသံ playback speed (pitch မပြောင်းပါ)
 
+## AI Models သွင်းနည်း
+
+Model ဖိုင်တွေ (Qwen3-ASR, Howard-0.6B, VoxNexus-MT) ကို repo ထဲ မထည့်ထားပါဘူး။ Fresh machine မှာ အလွယ်တကူ သွင်းဖို့ (AI agent တွေ run ရုံနဲ့ ရအောင်) command အားလုံးကို **[MODELS.md](MODELS.md)** မှာ စုထားပါတယ်။
+
 ## စမ်းသပ်ချက်
 
 ```bash

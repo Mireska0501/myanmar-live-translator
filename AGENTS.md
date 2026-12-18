@@ -78,6 +78,8 @@ CLI flags အဓိကတွေ — `--source {auto,blackhole,mic,file}`, `--fil
 
 ## ၆။ Models / paths (parent folder `Realtime Translation/` မှာ သိမ်းထား)
 
+**Model သွင်းနည်း အသေးစိတ် (fresh machine / အခြား AI agent အတွက်) — `MODELS.md` ကို ကြည့်ပါ။** Repo ထဲမှာ model မပါဘူး။
+
 | Model | Path | Env override |
 |---|---|---|
 | ASR Qwen3-ASR-0.6B-8bit (MLX, HF cache) | `../.cache/huggingface` (`HF_HOME` in run.sh) | `--model` |
