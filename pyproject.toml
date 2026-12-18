@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "live-subtitle"
+version = "0.1.0"
+description = "Local real-time English to Burmese subtitles from system audio"
+requires-python = ">=3.10"
+dependencies = [
+    "numpy>=1.24",
+    "sounddevice>=0.4",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+live-subtitle = "live_subtitle.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
