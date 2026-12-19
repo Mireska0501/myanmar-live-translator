@@ -5,10 +5,13 @@ from __future__ import annotations
 import os
 import queue
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+from . import metrics
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DEFAULT_MODEL_DIR = PROJECT_ROOT / ".cache/models/mlx"
@@ -130,6 +133,7 @@ class LocalSpeakerSink:
             chunk, duration = item
             with self._backlog_lock:
                 self._backlog_sec = max(0.0, self._backlog_sec - duration)
+                metrics.set_gauge("speaker_backlog", self._backlog_sec)
             try:
                 # OutputStream was opened with dtype="int16", so it needs an
                 # int16 array, not raw bytes.
@@ -153,6 +157,7 @@ class LocalSpeakerSink:
             return
         resampled = resample_pcm(pcm, rate, self.rate)
         duration = len(resampled) / 2.0 / max(1, self.rate)
+        dropped_chunks = 0
         with self._backlog_lock:
             # TTS running faster than playback must not build a huge backlog
             # (memory + audio playing minutes behind): drop the oldest chunks.
@@ -166,8 +171,12 @@ class LocalSpeakerSink:
                     break
                 if dropped is not None:
                     self._backlog_sec = max(0.0, self._backlog_sec - dropped[1])
+                    dropped_chunks += 1
             self._queue.put((resampled, duration))
             self._backlog_sec += duration
+            metrics.set_gauge("speaker_backlog", self._backlog_sec)
+        if dropped_chunks:
+            metrics.count_drop("speaker_backlog", dropped_chunks)
 
     def close(self, drain: bool = True) -> None:
         """Close the output stream.
@@ -403,6 +412,7 @@ class TTSWorker:
         try:
             self.speaker.load()
         except Exception as exc:
+            metrics.count_error("tts")
             print(f"TTS unavailable: {exc}", flush=True)
             return
         while True:
@@ -413,8 +423,11 @@ class TTSWorker:
             except queue.Empty:
                 continue
             try:
+                started = time.perf_counter()
                 self.speaker.speak(text)
+                metrics.record_stage("tts", time.perf_counter() - started)
             except Exception as exc:
+                metrics.count_error("tts")
                 print(f"TTS error: {exc}", flush=True)
             finally:
                 self.queue.task_done()
@@ -425,16 +438,19 @@ class TTSWorker:
         self.start()
         try:
             self.queue.put_nowait(text)
+            metrics.set_gauge("tts_queue", self.queue.qsize())
         except queue.Full:
             try:
                 self.queue.get_nowait()
                 self.queue.task_done()
+                metrics.count_drop("tts_queue_full")
             except queue.Empty:
                 pass
             try:
                 self.queue.put_nowait(text)
             except queue.Full:
-                pass
+                metrics.count_drop("tts_queue_full")
+            metrics.set_gauge("tts_queue", self.queue.qsize())
 
     def stop(self, wait: bool = False, timeout: float = 90.0) -> None:
         self._stop.set()

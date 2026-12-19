@@ -19,6 +19,9 @@ def _isolate_settings(tmp_path, monkeypatch):
     """Keep saved custom models / Audio output out of the real .cache dir."""
     monkeypatch.setattr(gui, "CUSTOM_MODELS_PATH", tmp_path / "custom_models.json")
     monkeypatch.setattr(gui, "OUTPUT_SETTINGS_PATH", tmp_path / "output_settings.json")
+    monkeypatch.setattr(gui, "BOTH_MODELS_PATH", tmp_path / "both_models.json")
+    monkeypatch.setattr(gui, "BOTH_ROUTING_PATH", tmp_path / "both_routing.json")
+    monkeypatch.setattr(gui, "UI_SETTINGS_PATH", tmp_path / "ui_settings.json")
 
 
 def test_session_parses_subtitle_lines():
@@ -449,6 +452,8 @@ def test_session_start_routes_my2en_audio_options(monkeypatch):
         False,
         None,
         None,
+        None,
+        False,
     )
     # Legacy "both" string normalizes to stream + speakers.
     assert session.start(
@@ -589,7 +594,7 @@ def test_custom_direction_radio_option_and_hidden_model_group(tmp_path, monkeypa
     )
     assert direction_radio is not None
     values = [choice[1] for choice in direction_radio.get("choices", [])]
-    assert values == ["en2my", "my2en", "custom"]
+    assert values == ["en2my", "my2en", "custom", "both"]
     accordions = {
         str(c.get("props", {}).get("label", "")): c.get("props", {})
         for c in components
@@ -618,7 +623,7 @@ def test_custom_direction_radio_option_and_hidden_model_group(tmp_path, monkeypa
     assert "en" in output_values and "my" in output_values and "ja" in output_values
     # Default selection: English -> မြန်မာ with the models that support it.
     assert source["value"] == "en" and target["value"] == "my"
-    assert [value for _, value in asr["choices"]] == ["qwen3", "raj"]
+    assert [value for _, value in asr["choices"]] == ["qwen3", "raj", "nara_sar"]
     assert asr["value"] == "qwen3"
     # Both translator models and both TTS models are offered for EN <-> MY.
     assert [value for _, value in translator["choices"]] == [
@@ -634,6 +639,7 @@ def test_effective_direction_and_defaults():
     assert gui.effective_direction("custom", "qwen3") == "en2my"
     assert gui.effective_direction("custom", "frecoco") == "my2en"
     assert gui.effective_direction("custom", "raj") == "my2en"
+    assert gui.effective_direction("custom", "nara_sar") == "my2en"
     assert gui.effective_direction("my2en", "qwen3") == "my2en"
     assert gui.effective_direction("en2my", "frecoco") == "en2my"
     assert gui.default_asr_for("en") == "qwen3"
@@ -645,8 +651,8 @@ def test_effective_direction_and_defaults():
 
 
 def test_asr_choices_follow_input_language():
-    assert [v for _, v in gui.asr_choices_for("en")] == ["qwen3", "raj"]
-    assert [v for _, v in gui.asr_choices_for("my")] == ["frecoco", "raj"]
+    assert [v for _, v in gui.asr_choices_for("en")] == ["qwen3", "raj", "nara_sar"]
+    assert [v for _, v in gui.asr_choices_for("my")] == ["frecoco", "raj", "nara_sar"]
     assert [v for _, v in gui.asr_choices_for("ja")] == ["qwen3"]
     # Every offered input language has at least one ASR.
     for code in gui.INPUT_LANGUAGES:
@@ -814,7 +820,7 @@ def test_resolve_custom_models_language_aware():
 
 def test_custom_selection_updates_dropdowns_by_language():
     state = gui.custom_selection("en", "my", "qwen3", "voxnexus", "howard")
-    assert [v for _, v in state["asr_choices"]] == ["qwen3", "raj"]
+    assert [v for _, v in state["asr_choices"]] == ["qwen3", "raj", "nara_sar"]
     assert state["translator_value"] == "voxnexus"
     assert state["tts_value"] == "howard"
     assert state["tts_interactive"] is True
@@ -826,7 +832,7 @@ def test_custom_selection_updates_dropdowns_by_language():
     assert state["tts_interactive"] is True
     # Switching the input language offers only the ASRs for it.
     state = gui.custom_selection("my", "en", "qwen3", "voxnexus", "kokoro")
-    assert [v for _, v in state["asr_choices"]] == ["frecoco", "raj"]
+    assert [v for _, v in state["asr_choices"]] == ["frecoco", "raj", "nara_sar"]
     assert state["asr_value"] == "frecoco"
     # A pair outside EN<->MY drops MyanmarTranslator.
     state = gui.custom_selection("ja", "ko", "qwen3", "myanmar", "off")
@@ -1179,7 +1185,7 @@ def test_build_ui_restores_saved_custom_models(tmp_path, monkeypatch):
     assert source["value"] == "my"
     assert target["value"] == "en"
     assert asr["value"] == "raj"
-    assert [value for _, value in asr["choices"]] == ["frecoco", "raj"]
+    assert [value for _, value in asr["choices"]] == ["frecoco", "raj", "nara_sar"]
     assert translator["value"] == "myanmar"
     assert [value for _, value in translator["choices"]] == [
         "voxnexus",
@@ -1455,7 +1461,7 @@ def test_on_toggle_saves_output_settings(monkeypatch):
     fn = next(
         f.fn for f in demo.fns.values() if getattr(f.fn, "__name__", "") == "on_toggle"
     )
-    assert len(next(f for f in demo.fns.values() if f.fn is fn).inputs) == 14
+    assert len(next(f for f in demo.fns.values() if f.fn is fn).inputs) == 21
     result = fn(
         "en2my",
         "blackhole",
@@ -1472,7 +1478,8 @@ def test_on_toggle_saves_output_settings(monkeypatch):
         "en",
         "my",
     )
-    assert len(result) == 8
+    assert len(result) == 14
+    assert "Latency" in result[-2]
     assert gui.load_output_settings() == {
         "modes": ["stream", "speakers", "virtual"],
         "speaker_device": "auto",
@@ -1539,7 +1546,7 @@ def test_device_change_handlers_save_output_settings(monkeypatch):
     updates = by_name["on_direction_change"](
         "my2en", ["speakers", "virtual"], "0", "qwen3", "voxnexus", "howard", "en", "my", "blackhole", "1"
     )
-    assert len(updates) == 11
+    assert len(updates) == 19
     assert updates[2]["visible"] is True and updates[2]["value"] == "0"
     # BlackHole 2ch (index 1) is the system-audio input, so virtual falls back to 16ch.
     assert updates[4]["visible"] is True and updates[4]["value"] == "2"
@@ -1774,7 +1781,7 @@ def test_custom_selection_is_saved_on_every_change(monkeypatch):
         "blackhole",
         "2",
     )
-    assert len(updates) == 11
+    assert len(updates) == 19
     assert gui.load_custom_models() == {
         "source": "en",
         "target": "my",
@@ -1848,3 +1855,828 @@ def test_custom_model_dropdowns_accept_stale_values():
             if label.startswith(prefix):
                 found[prefix] = props.get("allow_custom_value")
     assert found == {prefix: True for prefix in prefixes}
+
+
+# --- Both Customize mode (EN→MY + MY→EN in parallel) -----------------------
+
+
+def test_both_models_defaults_choices_and_fallbacks():
+    assert gui.resolve_both_models() == {
+        "en2my": {"asr": "qwen3", "translator": "mytranslation", "tts": "nara"},
+        "my2en": {"asr": "frecoco", "translator": "myanmar", "tts": "kokoro"},
+    }
+    resolved = gui.resolve_both_models(
+        {
+            "en2my": {"translator": "myanmar", "tts": "howard"},
+            "my2en": {"asr": "raj", "translator": "mytranslation", "tts": "nara"},
+        }
+    )
+    assert resolved["en2my"] == {
+        "asr": "qwen3",
+        "translator": "myanmar",
+        "tts": "howard",
+    }
+    assert resolved["my2en"] == {
+        "asr": "raj",
+        "translator": "mytranslation",
+        "tts": "nara",
+    }
+    # Unsupported models fall back to the lightweight defaults.
+    bad = gui.resolve_both_models(
+        {
+            "en2my": {"translator": "off", "tts": "kokoro"},
+            "my2en": {"asr": "qwen3", "translator": "off", "tts": "howard"},
+        }
+    )
+    assert bad == gui.resolve_both_models()
+    choices = gui.both_model_choices()
+    assert [v for _, v in choices["en_asr"]] == ["qwen3"]
+    assert [v for _, v in choices["en_translator"]] == [
+        "voxnexus",
+        "myanmar",
+        "mytranslation",
+    ]
+    assert [v for _, v in choices["en_tts"]] == ["howard", "nara", "off"]
+    assert [v for _, v in choices["my_asr"]] == ["frecoco", "raj", "nara_sar"]
+    assert [v for _, v in choices["my_translator"]] == [
+        "voxnexus",
+        "myanmar",
+        "mytranslation",
+    ]
+    assert [v for _, v in choices["my_tts"]] == ["kokoro", "nara", "off"]
+    note = gui.both_note_markdown()
+    assert "Qwen3-ASR" in note
+    assert "MyTranslation-300M-Base" in note
+    assert "MyanmarTranslator-210M-Pro" in note
+    assert "AirPods" in note
+
+
+def test_save_and_load_both_models_and_routing_roundtrip(tmp_path):
+    models_path = tmp_path / "both_models.json"
+    routing_path = tmp_path / "both_routing.json"
+    saved = gui.save_both_models(
+        {
+            "en2my": {"translator": "myanmar", "tts": "nara"},
+            "my2en": {"asr": "raj", "translator": "myanmar", "tts": "kokoro"},
+        },
+        path=models_path,
+    )
+    assert saved["en2my"]["translator"] == "myanmar"
+    assert gui.load_both_models(path=models_path) == saved
+    gui.save_both_routing(
+        {"mic": "3", "speaker": "0", "virtual": "2"}, path=routing_path
+    )
+    assert gui.load_both_routing(path=routing_path) == {
+        "mic": "3",
+        "speaker": "0",
+        "virtual": "2",
+    }
+    # Missing / corrupt files fall back to defaults without raising.
+    missing = tmp_path / "nope.json"
+    assert gui.load_both_models(path=missing) == gui.resolve_both_models()
+    assert gui.load_both_routing(path=missing) == {
+        "mic": "default",
+        "speaker": "auto",
+        "virtual": "2",
+    }
+    models_path.write_text("{not json", encoding="utf-8")
+    routing_path.write_text("[]", encoding="utf-8")
+    assert gui.load_both_models(path=models_path) == gui.resolve_both_models()
+    assert gui.load_both_routing(path=routing_path) == {
+        "mic": "default",
+        "speaker": "auto",
+        "virtual": "2",
+    }
+
+
+def test_session_both_status_and_lines_are_tagged_by_leg():
+    session = Session()
+    session._both = True
+    session.direction = "both"
+    session.box_langs = ("en", "my")
+    session._tls.leg = "en2my"
+    session.set_status("ASR loading")
+    session.set_partial("Hel")
+    session.add_line("[12:00:01] EN: Hello")
+    session.add_line("[12:00:02] MY: မင်္ဂလာပါ။")
+    session._tls.leg = "my2en"
+    session.set_status("TTS loading")
+    session.set_partial("မင်္ဂလာ")
+    session.add_line("[12:00:03] MY: မင်္ဂလာပါ")
+    session.add_line("[12:00:04] EN: Hello there")
+    session._tls.leg = None
+    snap = session.snapshot()
+    assert snap["status"] == "EN→MY: ASR loading · MY→EN: TTS loading"
+    assert snap["lines"].splitlines() == [
+        "[en2my] [12:00:01] EN: Hello",
+        "[en2my] [12:00:02] MY: မင်္ဂလာပါ။",
+        "[my2en] [12:00:03] MY: မင်္ဂလာပါ",
+        "[my2en] [12:00:04] EN: Hello there",
+    ]
+    # Partial text from each leg stays in its own box.
+    assert snap["english"] == "Hello there"
+    assert snap["burmese"] == "မင်္ဂလာပါ"
+    # Two pairs: EN→MY (other person) and MY→EN (me).
+    assert snap["both_en_src"] == "Hello"
+    assert snap["both_my_out"] == "မင်္ဂလာပါ။"
+    assert snap["both_my_src"] == "မင်္ဂလာပါ"
+    assert snap["both_en_out"] == "Hello there"
+
+
+def test_session_start_both_runs_two_independent_legs(monkeypatch):
+    monkeypatch.setattr(gui, "find_system_audio_input", lambda: 1)
+    monkeypatch.setattr(gui, "find_virtual_output", lambda exclude=None: 2 if exclude == 1 else 1)
+    monkeypatch.setattr(gui, "local_output_device", lambda: 0)
+    calls: list[tuple[str, tuple, dict]] = []
+
+    def fake_run(self, *args, **kwargs):
+        calls.append(("en2my", args, kwargs))
+        self.set_status("EN leg")
+        self.add_line("[12:00:01] EN: Hello")
+        self.add_line("[12:00:02] MY: မင်္ဂလာပါ")
+
+    def fake_my(self, *args, **kwargs):
+        calls.append(("my2en", args, kwargs))
+        self.set_status("MY leg")
+        self.add_line("[12:00:03] MY: မင်္ဂလာပါ")
+        self.add_line("[12:00:04] EN: Hello there")
+
+    monkeypatch.setattr(Session, "_run", fake_run)
+    monkeypatch.setattr(Session, "_run_my2en", fake_my)
+    session = Session()
+    started = session.start_both(
+        models={
+            "en2my": {"translator": "mytranslation", "tts": "nara"},
+            "my2en": {"asr": "frecoco", "translator": "myanmar", "tts": "kokoro"},
+        },
+        mic_device=None,
+        speaker_device=0,
+        virtual_device=2,
+        show_window=False,
+        speed=1.5,
+    )
+    assert started is True
+    session.thread.join(timeout=5)
+    assert not session.running()
+    assert session._both is False
+    assert session.snapshot()["status"] == "ပြီးသွားပြီ"
+    by_leg = {leg: (args, kwargs) for leg, args, kwargs in calls}
+    assert set(by_leg) == {"en2my", "my2en"}
+    en_args, en_kwargs = by_leg["en2my"]
+    assert en_args[0] == "blackhole"
+    assert en_args[2] == ["speakers"]
+    assert en_args[3] == 0
+    assert en_kwargs["direction"] == "en2my"
+    assert en_kwargs["models"] == {
+        "asr": "qwen3",
+        "translator": "mytranslation",
+        "tts": "nara",
+    }
+    assert en_kwargs["virtual_device"] is None
+    my_args, my_kwargs = by_leg["my2en"]
+    assert my_args[0] == "mic"
+    assert my_args[1] is None
+    assert my_args[2] == ["virtual"]
+    assert my_kwargs["models"] == {
+        "asr": "frecoco",
+        "translator": "myanmar",
+        "tts": "kokoro",
+    }
+    assert my_kwargs["virtual_device"] == 2
+    # show_window=False in this call → both legs told not to open a window.
+    assert en_args[5] is False
+    assert my_args[4] is False
+    assert my_kwargs["window_offset"] == gui.BOTH_MY2EN_WINDOW_OFFSET
+    lines = session.snapshot()["lines"].splitlines()
+    assert "[en2my] [12:00:01] EN: Hello" in lines
+    assert "[my2en] [12:00:04] EN: Hello there" in lines
+
+
+def test_session_start_both_rejects_shared_system_audio_device(monkeypatch):
+    monkeypatch.setattr(gui, "find_system_audio_input", lambda: 1)
+    monkeypatch.setattr(gui, "find_virtual_output", lambda exclude=None: None)
+    session = Session()
+    assert session.start_both(virtual_device=None)
+    session.thread.join(timeout=5)
+    snap = session.snapshot()
+    assert "BlackHole 16ch" in snap["error"]
+    assert "error" in snap["status"]
+    assert session._both is False
+    # Same device for system input and virtual mic is rejected too.
+    session = Session()
+    assert session.start_both(virtual_device=1)
+    session.thread.join(timeout=5)
+    assert "BlackHole 16ch" in session.snapshot()["error"]
+
+
+def test_on_toggle_both_saves_models_routing_and_starts_both(monkeypatch):
+    _patch_devices(monkeypatch)
+    monkeypatch.setattr(gui, "local_output_device", lambda: 0)
+    calls: list[dict] = []
+
+    def fake_start_both(self, **kwargs):
+        calls.append(kwargs)
+        return True
+
+    monkeypatch.setattr(Session, "start_both", fake_start_both)
+    by_name, _ = _ui_handlers()
+    result = by_name["on_toggle"](
+        "both",
+        "blackhole",
+        "3",
+        ["stream"],
+        "0",
+        "2",
+        False,
+        False,
+        1.5,
+        "qwen3",
+        "voxnexus",
+        "howard",
+        "en",
+        "my",
+        "myanmar",
+        "nara",
+        "frecoco",
+        "myanmar",
+        "kokoro",
+        "qwen3",
+    )
+    assert len(result) == 14
+    assert len(calls) == 1
+    kwargs = calls[0]
+    assert kwargs["models"] == {
+        "en2my": {"asr": "qwen3", "translator": "myanmar", "tts": "nara"},
+        "my2en": {"asr": "frecoco", "translator": "myanmar", "tts": "kokoro"},
+    }
+    assert kwargs["mic_device"] == 3
+    assert kwargs["speaker_device"] == 0
+    assert kwargs["virtual_device"] == 2
+    assert kwargs["show_window"] is False
+    assert kwargs["speed"] == 1.5
+    assert gui.load_both_models() == kwargs["models"]
+    assert gui.load_both_routing() == {
+        "mic": "3",
+        "speaker": "0",
+        "virtual": "2",
+    }
+
+
+def test_both_model_and_routing_changes_are_saved(monkeypatch):
+    _patch_devices(monkeypatch)
+    by_name, _ = _ui_handlers()
+    update = by_name["on_both_model_change"](
+        "qwen3", "myanmar", "nara", "raj", "myanmar", "kokoro"
+    )
+    assert "MyanmarTranslator-210M-Pro" in update["value"]
+    assert "Raj-0.6B" in update["value"]
+    assert gui.load_both_models() == {
+        "en2my": {"asr": "qwen3", "translator": "myanmar", "tts": "nara"},
+        "my2en": {"asr": "raj", "translator": "myanmar", "tts": "kokoro"},
+    }
+    by_name["on_both_routing_change"]("en2my", "3", "0", "2")
+    assert gui.load_both_routing() == {
+        "mic": "default",
+        "speaker": "auto",
+        "virtual": "2",
+    }
+    by_name["on_both_routing_change"]("both", "3", "0", "2")
+    assert gui.load_both_routing() == {
+        "mic": "3",
+        "speaker": "0",
+        "virtual": "2",
+    }
+
+
+def test_both_direction_change_shows_both_group_and_device_pickers(monkeypatch):
+    _patch_devices(monkeypatch)
+    by_name, _ = _ui_handlers()
+    updates = by_name["on_direction_change"](
+        "both",
+        ["stream"],
+        "auto",
+        "qwen3",
+        "voxnexus",
+        "howard",
+        "en",
+        "my",
+        "blackhole",
+        "1",
+    )
+    assert len(updates) == 19
+    assert "Both Customize" in updates[0]["value"]
+    assert updates[1]["visible"] is False  # translate_off hidden in both mode
+    assert updates[2]["visible"] is True and updates[2]["value"] == "auto"
+    assert updates[4]["visible"] is True
+    # BlackHole 2ch (index 1) is the system input: virtual mic falls back to 16ch.
+    assert updates[4]["value"] == "2"
+    assert updates[6]["visible"] is False  # custom_group hidden
+    assert updates[11]["visible"] is True  # both_group shown
+    assert "MyTranslation-300M-Base" in updates[12]["value"]
+    assert updates[13]["visible"] is False  # source_kind row hidden
+    assert updates[14]["visible"] is False  # audio output checkboxes hidden
+    assert updates[15]["visible"] is True  # mic always selectable in both mode
+    assert updates[16]["visible"] is True  # mic refresh button
+    assert updates[17]["visible"] is False  # single English/မြန်မာ pair hidden
+    assert updates[18]["visible"] is True  # two-pair Both boxes shown
+    # Leaving Both mode restores the normal controls.
+    updates = by_name["on_direction_change"](
+        "en2my",
+        ["stream"],
+        "auto",
+        "qwen3",
+        "voxnexus",
+        "howard",
+        "en",
+        "my",
+        "blackhole",
+        "2",
+    )
+    assert updates[11]["visible"] is False
+    assert updates[13]["visible"] is True
+    assert updates[14]["visible"] is True
+    assert updates[15]["visible"] is False
+    assert updates[17]["visible"] is True
+    assert updates[18]["visible"] is False
+
+
+def test_build_ui_restores_saved_both_models_and_page_load(tmp_path, monkeypatch):
+    _patch_devices(monkeypatch)
+    path = tmp_path / "both_models.json"
+    gui.save_both_models(
+        {
+            "en2my": {"translator": "myanmar", "tts": "nara"},
+            "my2en": {"asr": "raj", "translator": "myanmar", "tts": "kokoro"},
+        },
+        path=path,
+    )
+    monkeypatch.setattr(gui, "BOTH_MODELS_PATH", path)
+    demo = build_ui()
+    config = demo.get_config_file()
+    dropdowns = {
+        str(c.get("props", {}).get("label", "")): c.get("props", {})
+        for c in config.get("components", [])
+        if c.get("type") == "dropdown"
+    }
+    en_asr = dropdowns["Both · EN→MY ASR"]
+    en_translator = dropdowns["Both · EN→MY Translator"]
+    en_tts = dropdowns["Both · EN→MY TTS"]
+    my_asr = dropdowns["Both · MY→EN ASR"]
+    my_translator = dropdowns["Both · MY→EN Translator"]
+    my_tts = dropdowns["Both · MY→EN TTS"]
+    assert en_asr["value"] == "qwen3"
+    assert [v for _, v in en_asr["choices"]] == ["qwen3"]
+    assert en_translator["value"] == "myanmar"
+    assert en_tts["value"] == "nara"
+    assert my_asr["value"] == "raj"
+    assert my_translator["value"] == "myanmar"
+    assert my_tts["value"] == "kokoro"
+    assert [v for _, v in my_asr["choices"]] == ["frecoco", "raj", "nara_sar"]
+    assert [v for _, v in en_tts["choices"]] == ["howard", "nara", "off"]
+    accordions = {
+        str(c.get("props", {}).get("label", "")): c.get("props", {})
+        for c in config.get("components", [])
+        if c.get("type") == "accordion"
+    }
+    both_group = next(
+        (p for label, p in accordions.items() if "Both Customize Models" in label), None
+    )
+    assert both_group is not None
+    assert both_group.get("visible", True) is False
+    load_fn = next(
+        f.fn
+        for f in demo.fns.values()
+        if getattr(f.fn, "__name__", "") == "on_load_both"
+    )
+    assert len(next(f for f in demo.fns.values() if f.fn is load_fn).outputs) == 7
+    updates = load_fn()
+    assert [u["value"] for u in updates[:6]] == [
+        "qwen3",
+        "myanmar",
+        "nara",
+        "raj",
+        "myanmar",
+        "kokoro",
+    ]
+    assert "MyanmarTranslator-210M-Pro" in updates[6]["value"]
+
+
+def test_both_leg_emit_tags_lines_from_worker_threads():
+    import threading
+
+    session = Session()
+    session._both = True
+    session.direction = "both"
+    emit = session._leg_emit("my2en")
+
+    def worker():
+        emit("[12:00:05] EN: Hello from worker")
+
+    t = threading.Thread(target=worker)
+    t.start()
+    t.join(timeout=5)
+    assert session.snapshot()["lines"] == "[my2en] [12:00:05] EN: Hello from worker"
+    # Outside Both mode the wrapper is a no-op passthrough.
+    session2 = Session()
+    emit2 = session2._leg_emit(None)
+    emit2("[12:00:06] EN: plain")
+    assert session2.snapshot()["lines"] == "[12:00:06] EN: plain"
+
+
+def test_both_leg_emit_tags_lines_from_worker_threads():
+    import threading
+
+    session = Session()
+    session._both = True
+    session.direction = "both"
+    emit = session._leg_emit("my2en")
+
+    def worker():
+        emit("[12:00:05] EN: Hello from worker")
+
+    t = threading.Thread(target=worker)
+    t.start()
+    t.join(timeout=5)
+    assert session.snapshot()["lines"] == "[my2en] [12:00:05] EN: Hello from worker"
+    # Outside Both mode the wrapper is a no-op passthrough.
+    session2 = Session()
+    emit2 = session2._leg_emit(None)
+    emit2("[12:00:06] EN: plain")
+    assert session2.snapshot()["lines"] == "[12:00:06] EN: plain"
+
+
+def test_session_start_both_opens_two_floating_windows_when_enabled(monkeypatch):
+    monkeypatch.setattr(gui, "find_system_audio_input", lambda: 1)
+    monkeypatch.setattr(gui, "find_virtual_output", lambda exclude=None: 2)
+    monkeypatch.setattr(gui, "local_output_device", lambda: 0)
+    calls: list[tuple[str, tuple, dict]] = []
+
+    def fake_run(self, *args, **kwargs):
+        calls.append(("en2my", args, kwargs))
+
+    def fake_my(self, *args, **kwargs):
+        calls.append(("my2en", args, kwargs))
+
+    monkeypatch.setattr(Session, "_run", fake_run)
+    monkeypatch.setattr(Session, "_run_my2en", fake_my)
+    session = Session()
+    assert session.start_both(
+        speaker_device=0, virtual_device=2, show_window=True
+    )
+    session.thread.join(timeout=5)
+    by_leg = {leg: (args, kwargs) for leg, args, kwargs in calls}
+    en_args, en_kwargs = by_leg["en2my"]
+    my_args, my_kwargs = by_leg["my2en"]
+    # EN→MY keeps the default window position; MY→EN is shifted so the two
+    # floating subtitle windows do not overlap.
+    assert en_args[5] is True
+    assert en_kwargs.get("window_offset") is None
+    assert my_args[4] is True
+    assert my_kwargs["window_offset"] == gui.BOTH_MY2EN_WINDOW_OFFSET == (0, 300)
+
+
+
+
+def test_usage_text_is_hidden_behind_help_toggle(monkeypatch):
+    _patch_devices(monkeypatch)
+    by_name, demo = _ui_handlers()
+    config = demo.get_config_file()
+    components = config.get("components", [])
+    # Dropdowns / checkbox groups no longer carry long inline help (info) text.
+    for comp in components:
+        props = comp.get("props", {})
+        if comp.get("type") in ("dropdown", "checkboxgroup", "radio"):
+            info = props.get("info")
+            assert not info, (comp.get("type"), props.get("label"), info)
+    # Direction labels are short.
+    direction_radio = next(
+        c["props"]
+        for c in components
+        if c.get("type") == "radio"
+        and "Direction" in str(c.get("props", {}).get("label", ""))
+    )
+    labels = [choice[0] for choice in direction_radio["choices"]]
+    assert labels == [
+        "English → မြန်မာ",
+        "မြန်မာ → English",
+        "🧩 Customize Models",
+        "🔀 Both Customize (EN→MY + MY→EN)",
+    ]
+    # Help toggle handler: first click shows help + mode note, second hides it.
+    state, group, button = by_name["on_help_toggle"](False)
+    assert state is True
+    assert group["visible"] is True
+    assert "ပိတ်ရန်" in button["value"]
+    state, group, button = by_name["on_help_toggle"](True)
+    assert state is False
+    assert group["visible"] is False
+    assert "Help" in button["value"]
+    # Help column exists, starts hidden, and holds mode_note + setup guide.
+    cols = [c["props"] for c in components if c.get("type") == "column"]
+    assert any(c.get("visible") is False for c in cols)
+    assert "Setup guide / ပြင်ဆင်နည်း" in {
+        str(c.get("props", {}).get("label", ""))
+        for c in components
+        if c.get("type") == "accordion"
+    }
+    assert any(
+        "Live Subtitle" in str(c.get("props", {}).get("value", ""))
+        for c in components
+        if c.get("type") == "markdown"
+    )
+    # Help button is wired to the toggle handler.
+    help_fn = next(
+        f.fn
+        for f in demo.fns.values()
+        if getattr(f.fn, "__name__", "") == "on_help_toggle"
+    )
+    assert len(next(f for f in demo.fns.values() if f.fn is help_fn).outputs) == 3
+
+
+# --- Push-to-talk overlay (MY→EN hold-to-talk window) ----------------------
+
+
+def test_ui_settings_roundtrip_and_defaults(tmp_path):
+    path = tmp_path / "ui_settings.json"
+    assert gui.load_ui_settings(path=path) == {"ptt": False}
+    saved = gui.save_ui_settings({"ptt": True}, path=path)
+    assert saved == {"ptt": True}
+    assert gui.load_ui_settings(path=path) == {"ptt": True}
+    path.write_text("{broken", encoding="utf-8")
+    assert gui.load_ui_settings(path=path) == {"ptt": False}
+    path.write_text("[]", encoding="utf-8")
+    assert gui.load_ui_settings(path=path) == {"ptt": False}
+
+
+def test_build_ui_restores_ptt_checkbox(tmp_path, monkeypatch):
+    _patch_devices(monkeypatch)
+    gui.save_ui_settings({"ptt": True})
+    demo = build_ui()
+    boxes = {
+        str(c.get("props", {}).get("label", "")): c.get("props", {})
+        for c in demo.get_config_file().get("components", [])
+        if c.get("type") == "checkbox"
+    }
+    ptt = next(p for label, p in boxes.items() if "Push-to-talk overlay" in label)
+    assert ptt["value"] is True
+
+
+def test_on_toggle_saves_ptt_and_passes_it_to_both(monkeypatch):
+    _patch_devices(monkeypatch)
+    monkeypatch.setattr(gui, "local_output_device", lambda: 0)
+    calls: list[dict] = []
+
+    def fake_start_both(self, **kwargs):
+        calls.append(kwargs)
+        return True
+
+    monkeypatch.setattr(Session, "start_both", fake_start_both)
+    by_name, _ = _ui_handlers()
+    by_name["on_toggle"](
+        "both", "blackhole", "3", ["stream"], "0", "2",
+        False, True, 1.25,
+        "qwen3", "voxnexus", "howard", "en", "my",
+        "myanmar", "nara", "frecoco", "myanmar", "kokoro", "qwen3",
+        True,
+    )
+    assert calls[-1]["ptt"] is True
+    assert gui.load_ui_settings() == {"ptt": True}
+    # Turning it off is saved too, and my2en mode forwards the flag.
+    started: list[dict] = []
+
+    def fake_start(self, *args, **kwargs):
+        started.append(kwargs)
+        return True
+
+    monkeypatch.setattr(Session, "start", fake_start)
+    by_name["on_toggle"](
+        "my2en", "mic", "3", ["stream"], "0", "2",
+        False, True, 1.25,
+        "frecoco", "myanmar", "kokoro", "en", "my",
+        "myanmar", "nara", "frecoco", "myanmar", "kokoro", "qwen3",
+        False,
+    )
+    assert gui.load_ui_settings() == {"ptt": False}
+    assert started[-1]["ptt"] is False
+
+
+def test_session_start_both_forwards_ptt_to_my2en_leg(monkeypatch):
+    monkeypatch.setattr(gui, "find_system_audio_input", lambda: 1)
+    monkeypatch.setattr(gui, "find_virtual_output", lambda exclude=None: 2)
+    monkeypatch.setattr(gui, "local_output_device", lambda: 0)
+    calls: list[tuple[str, tuple, dict]] = []
+
+    def fake_run(self, *args, **kwargs):
+        calls.append(("en2my", args, kwargs))
+
+    def fake_my(self, *args, **kwargs):
+        calls.append(("my2en", args, kwargs))
+
+    monkeypatch.setattr(Session, "_run", fake_run)
+    monkeypatch.setattr(Session, "_run_my2en", fake_my)
+    session = Session()
+    assert session.start_both(
+        speaker_device=0, virtual_device=2, show_window=False, ptt=True
+    )
+    session.thread.join(timeout=5)
+    by_leg = {leg: (args, kwargs) for leg, args, kwargs in calls}
+    assert by_leg["my2en"][1]["ptt"] is True
+    assert "ptt" not in by_leg["en2my"][1]
+    assert session._ptt_enabled is True
+
+
+def test_ptt_press_and_release_gate_and_status():
+    session = Session()
+    session._ptt_gate.clear()
+    session._ptt_press("my2en", "Mic")
+    assert session._ptt_gate.is_set()
+    assert "ဖမ်းနေတယ်" in session.snapshot()["status"]
+    # While the session thread is not running, release still closes the gate.
+    session._ptt_release("my2en", "Mic")
+    assert not session._ptt_gate.is_set()
+
+
+def test_run_my2en_ptt_starts_overlay_and_passes_gate(monkeypatch):
+    import live_subtitle.kokoro as kokoro_mod
+    import live_subtitle.my_asr as my_asr_mod
+    import live_subtitle.my_pipeline as my_pipeline_mod
+    import live_subtitle.my_translator as my_translator_mod
+
+    monkeypatch.setattr(gui, "reload_devices", lambda: [])
+    monkeypatch.setattr(gui, "list_devices", lambda: [{"name": "Mic"}])
+    monkeypatch.setattr(gui, "start_keep_awake", lambda: None)
+    monkeypatch.setattr(gui, "stop_keep_awake", lambda process: None)
+
+    class FakeSource:
+        def __init__(self, device=None):
+            self.device = device
+
+    class FakeASR:
+        def load(self):
+            return self
+
+        def close(self):
+            pass
+
+    class FakeTranslator:
+        def load(self):
+            return self
+
+        def close(self):
+            pass
+
+    class FakeTTS:
+        def load(self):
+            return self
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(gui, "SoundDeviceSource", FakeSource)
+    monkeypatch.setattr(my_asr_mod, "make_my_asr", lambda choice: FakeASR())
+    monkeypatch.setattr(my_translator_mod, "make_my_translator", lambda *a, **k: FakeTranslator())
+    monkeypatch.setattr(kokoro_mod, "KokoroSpeaker", FakeTTS)
+
+    overlays: list = []
+
+    class FakeOverlay:
+        def __init__(self, on_press=None, on_release=None, font="Myanmar Sans Pro"):
+            self.on_press = on_press
+            self.on_release = on_release
+            self.started = False
+            self.closed = False
+            self.states = []
+            overlays.append(self)
+
+        def start(self):
+            self.started = True
+
+        def set_state(self, state):
+            self.states.append(state)
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(gui, "PTTOverlay", FakeOverlay)
+
+    session = Session()
+    captured: dict = {}
+
+    def fake_pipeline(source, asr, translator, tts, sink, **kwargs):
+        captured.update(kwargs)
+        overlay = overlays[-1]
+        overlay.on_press()
+        captured["gate_set_on_press"] = session._ptt_gate.is_set()
+        captured["status_pressed"] = session.snapshot()["status"]
+        overlay.on_release()
+        captured["gate_set_after_release"] = session._ptt_gate.is_set()
+
+    monkeypatch.setattr(my_pipeline_mod, "run_my_to_en", fake_pipeline)
+
+    session._run_my2en(
+        "mic",
+        3,
+        [],
+        None,
+        False,
+        1.25,
+        False,
+        models={},
+        ptt=True,
+    )
+    assert len(overlays) == 1
+    assert overlays[0].started and overlays[0].closed
+    assert captured["gate"] is session._ptt_gate
+    assert captured["gate_set_on_press"] is True
+    assert "ဖမ်းနေတယ်" in captured["status_pressed"]
+    assert captured["gate_set_after_release"] is False
+    assert session._ptt_overlay is None
+
+
+def test_run_my2en_without_ptt_passes_no_gate(monkeypatch):
+    import live_subtitle.my_asr as my_asr_mod
+    import live_subtitle.my_pipeline as my_pipeline_mod
+    import live_subtitle.my_translator as my_translator_mod
+
+    monkeypatch.setattr(gui, "reload_devices", lambda: [])
+    monkeypatch.setattr(gui, "list_devices", lambda: [{"name": "Mic"}])
+    monkeypatch.setattr(gui, "start_keep_awake", lambda: None)
+    monkeypatch.setattr(gui, "stop_keep_awake", lambda process: None)
+
+    class FakeSource:
+        def __init__(self, device=None):
+            self.device = device
+
+    class FakeASR:
+        def load(self):
+            return self
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(gui, "SoundDeviceSource", FakeSource)
+    monkeypatch.setattr(my_asr_mod, "make_my_asr", lambda choice: FakeASR())
+    monkeypatch.setattr(my_translator_mod, "make_my_translator", lambda *a, **k: None)
+
+    started_overlays = []
+    monkeypatch.setattr(
+        gui, "PTTOverlay", lambda *a, **k: started_overlays.append(1)
+    )
+    captured: dict = {}
+
+    def fake_pipeline(source, asr, translator, tts, sink, **kwargs):
+        captured.update(kwargs)
+        captured["status"] = session.snapshot()["status"]
+
+    monkeypatch.setattr(my_pipeline_mod, "run_my_to_en", fake_pipeline)
+    session = Session()
+    session._run_my2en("mic", 3, [], None, False, 1.25, False, models={})
+    assert captured["gate"] is None
+    assert started_overlays == []
+    assert "နားထောင်နေတယ်" in captured["status"]
+
+
+def test_nara_sar_asr_is_offered_in_custom_and_both():
+    state = gui.custom_selection("my", "en", "nara_sar", "myanmar", "kokoro")
+    assert "nara_sar" in [value for _, value in state["asr_choices"]]
+    assert state["asr_value"] == "nara_sar"
+    note = gui.custom_note_markdown("my", "en", "nara_sar", "myanmar", "kokoro")
+    assert "Nara SAR" in note
+    # English input can also use Nara SAR (bilingual model).
+    assert "nara_sar" in [v for _, v in gui.asr_choices_for("en")]
+    resolved = gui.resolve_both_models({"my2en": {"asr": "nara_sar"}})
+    assert resolved["my2en"]["asr"] == "nara_sar"
+    assert "Nara SAR" in gui.both_note_markdown({"my2en": {"asr": "nara_sar"}})
+
+
+def test_nara_sar_asr_is_offered_in_custom_and_both():
+    state = gui.custom_selection("my", "en", "nara_sar", "myanmar", "kokoro")
+    assert "nara_sar" in [value for _, value in state["asr_choices"]]
+    assert state["asr_value"] == "nara_sar"
+    note = gui.custom_note_markdown("my", "en", "nara_sar", "myanmar", "kokoro")
+    assert "Nara SAR" in note
+    # English input can also use Nara SAR (bilingual model).
+    assert "nara_sar" in [v for _, v in gui.asr_choices_for("en")]
+    resolved = gui.resolve_both_models({"my2en": {"asr": "nara_sar"}})
+    assert resolved["my2en"]["asr"] == "nara_sar"
+    assert "Nara SAR" in gui.both_note_markdown({"my2en": {"asr": "nara_sar"}})
+
+
+def test_direction_change_wiring_matches_handler_outputs(monkeypatch):
+    _patch_devices(monkeypatch)
+    by_name, demo = _ui_handlers()
+    fn = by_name["on_direction_change"]
+    block = next(f for f in demo.fns.values() if f.fn is fn)
+    # The handler returns 19 updates (incl. single_boxes_row / both_boxes_row);
+    # every one must be wired to a component or Gradio silently drops the tail.
+    assert len(block.outputs) == 19
+
+
+def test_direction_change_wiring_matches_handler_outputs(monkeypatch):
+    _patch_devices(monkeypatch)
+    by_name, demo = _ui_handlers()
+    fn = by_name["on_direction_change"]
+    block = next(f for f in demo.fns.values() if f.fn is fn)
+    # The handler returns 19 updates (incl. single_boxes_row / both_boxes_row);
+    # every one must be wired to a component or Gradio silently drops the tail.
+    assert len(block.outputs) == 19

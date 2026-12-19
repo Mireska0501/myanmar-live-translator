@@ -7,9 +7,11 @@ import queue
 import subprocess
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+from . import metrics
 from .tts import HowardSpeaker, SAMPLE_RATE
 
 PAGE = """<!doctype html>
@@ -52,6 +54,7 @@ function dropBacklog(audio) {
   }
   pendingSources = [];
   at = audio.currentTime + 0.03;
+  try { fetch('/drop', {method: 'POST', headers: {'Content-Type': 'text/plain'}, body: 'browser_backlog'}); } catch (error) {}
 }
 
 async function start(force) {
@@ -276,11 +279,17 @@ class StreamHub:
     def publish(self, pcm: bytes) -> None:
         with self.lock:
             subscribers = list(self.subscribers)
+        dropped = False
+        depth = 0
         for subscriber in subscribers:
             try:
                 subscriber.put_nowait(pcm)
+                depth = max(depth, subscriber.qsize())
             except queue.Full:
-                pass
+                dropped = True
+        metrics.set_gauge("browser_queue", depth)
+        if dropped:
+            metrics.count_drop("web_subscriber_full")
 
     def next_chunk(self, subscriber: queue.Queue[bytes]) -> bytes | None:
         """Wait up to 0.5 s for the next chunk; None means the hub was closed."""
@@ -303,6 +312,21 @@ class StreamHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format: str, *args: Any) -> None:
         return
+
+    def do_POST(self) -> None:
+        """Receive client-side audio backlog drop reports from the LAN page."""
+        path = self.path.split("?", 1)[0]
+        length = 0
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = 0
+        body = self.rfile.read(min(length, 128)).decode("utf-8", "replace").strip()
+        if path == "/drop" and body in metrics.DROP_LABELS:
+            metrics.count_drop(body)
+        self.send_response(204)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
 
     def _html(self, body: str) -> None:
         encoded = body.encode("utf-8")
@@ -536,6 +560,7 @@ class StreamTTSWorker:
         try:
             self.speaker.load()
         except Exception as exc:
+            metrics.count_error("tts")
             print(f"Stream TTS unavailable: {exc}", flush=True)
             return
         while True:
@@ -546,8 +571,10 @@ class StreamTTSWorker:
             except queue.Empty:
                 continue
             text, english = item if isinstance(item, tuple) else (item, "")
+            metrics.set_gauge("tts_queue", self.queue.qsize())
             try:
                 spoken = False
+                started = time.perf_counter()
                 for pcm, rate in self.speaker.synthesize_stream(text):
                     if not spoken:
                         # First audio chunk of this sentence: show its text (and the
@@ -555,11 +582,13 @@ class StreamTTSWorker:
                         if self.hub is not None:
                             self.hub.set_text(text, english)
                         spoken = True
+                        metrics.record_stage("tts", time.perf_counter() - started)
                     if self.hub is not None:
                         self.hub.publish(pcm)
                     if self.local is not None:
                         self.local.write(pcm, rate)
             except Exception as exc:
+                metrics.count_error("tts")
                 print(f"Stream TTS error: {exc}", flush=True)
             finally:
                 self.queue.task_done()
@@ -570,8 +599,10 @@ class StreamTTSWorker:
         self.start()
         try:
             self.queue.put_nowait((text, english))
+            metrics.set_gauge("tts_queue", self.queue.qsize())
         except queue.Full:
-            pass
+            metrics.count_drop("tts_queue_full")
+            metrics.set_gauge("tts_queue", self.queue.qsize())
 
     def stop(
         self, wait: bool = False, timeout: float = 90.0, drain: bool = True

@@ -16,6 +16,8 @@ from typing import Any, Callable
 
 import numpy as np
 
+from . import metrics
+
 SAMPLE_RATE = 16_000
 HUB_SAMPLE_RATE = 24_000  # web.py /pcm stream format (s16le mono)
 SENTENCE_ENDINGS = "။.!?"
@@ -286,6 +288,7 @@ def run_my_to_en(
     source_code: str = "MY",
     target_code: str = "EN",
     speak_source: bool = False,
+    gate: Any | None = None,
 ) -> None:
     """Run the MY -> EN pipeline until the source ends or ``should_stop`` is set.
 
@@ -315,7 +318,12 @@ def run_my_to_en(
     subtitle lines use ``source_code`` / ``target_code`` as their prefix
     (defaults ``MY`` / ``EN``).  When ``tts``
     provides ``synthesize_stream()`` its audio chunks are published as soon
-    as they are ready; otherwise ``synthesize()`` is used.
+    as they are ready; otherwise ``synthesize()`` is used.  ``gate`` (optional,
+    a ``threading.Event`` or a callable returning bool) turns the pipeline into
+    push-to-talk: while it is closed all incoming audio is dropped before the
+    VAD/ASR (nothing is transcribed, translated or spoken); opening it starts
+    a fresh ASR session and closing it finalizes the utterance immediately
+    instead of waiting for the silence/settle timeout.
     """
     # Bounded so a slow translator/TTS never piles up stale sentences in RAM.
     jobs: queue.Queue[tuple[str, str] | None] = queue.Queue(maxsize=8)
@@ -325,20 +333,30 @@ def run_my_to_en(
     settle_attr = getattr(asr, "settle_sec", None)
     effective_settle = float(settle_attr) if settle_attr is not None else float(settle_sec)
     emit_while_speaking = bool(getattr(asr, "emit_while_speaking", True))
+    # An ASR may declare its own end-of-utterance pause (Nara SAR: 0.6 s) and
+    # whether a VAD pause may finalize even before any partial text exists
+    # (its partial decode is asynchronous, so short utterances have no
+    # preview yet when the pause arrives).
+    pause_attr = getattr(asr, "pause_sec", None)
+    effective_pause = float(pause_attr) if pause_attr is not None else float(pause_sec)
+    finalize_on_pause = bool(getattr(asr, "finalize_on_pause", False))
 
     def put_job(item: tuple[str, str] | None) -> None:
         """Queue one job, dropping the oldest when the worker is behind."""
         try:
             jobs.put_nowait(item)
+            metrics.set_gauge("translate_queue", jobs.qsize())
         except queue.Full:
             try:
                 jobs.get_nowait()
+                metrics.count_drop("pipeline_queue_full")
             except queue.Empty:
                 pass
             try:
                 jobs.put_nowait(item)
+                metrics.set_gauge("translate_queue", jobs.qsize())
             except queue.Full:
-                pass
+                metrics.count_drop("pipeline_queue_full")
 
     def stopping() -> bool:
         return should_stop is not None and bool(should_stop())
@@ -372,11 +390,13 @@ def run_my_to_en(
                 pcm = resample_pcm(pcm, int(rate), HUB_SAMPLE_RATE)
             hub.publish(pcm)
         except Exception as exc:
+            metrics.count_error("stream")
             emit(f"[{time.strftime('%H:%M:%S')}] stream error: {exc}")
 
     def worker_loop() -> None:
         while True:
             item = jobs.get()
+            metrics.set_gauge("translate_queue", jobs.qsize())
             if item is None:
                 return
             if stopping():
@@ -397,8 +417,11 @@ def run_my_to_en(
                     target_text = source_text
                 else:
                     try:
+                        started = time.perf_counter()
                         target_text = translator.translate(source_text)
+                        metrics.record_stage("translate", time.perf_counter() - started)
                     except Exception as exc:
+                        metrics.count_error("translate")
                         emit(f"[{time.strftime('%H:%M:%S')}] translation error: {exc}")
                         continue
             target_text = collapse_repetitions(target_text)
@@ -428,21 +451,29 @@ def run_my_to_en(
                     try:
                         sink.write(pcm, int(rate))
                     except Exception as exc:
+                        metrics.count_error("stream")
                         emit(f"[{time.strftime('%H:%M:%S')}] output error: {exc}")
 
             try:
                 stream_fn = getattr(tts, "synthesize_stream", None)
+                started = time.perf_counter()
+                timed = False
                 if callable(stream_fn):
                     # Chunked TTS (Kokoro per clause): audio starts playing
                     # before the whole sentence has been synthesized.
                     for audio, rate in stream_fn(target_text):
+                        if not timed:
+                            metrics.record_stage("tts", time.perf_counter() - started)
+                            timed = True
                         if stopping():
                             break
                         deliver(audio, rate)
                 else:
                     audio, rate = tts.synthesize(target_text)
+                    metrics.record_stage("tts", time.perf_counter() - started)
                     deliver(audio, rate)
             except Exception as exc:
+                metrics.count_error("tts")
                 emit(f"[{time.strftime('%H:%M:%S')}] tts error: {exc}")
 
     recent_loop_phrase = ""
@@ -462,9 +493,11 @@ def run_my_to_en(
             and now - recent_loop_at < 20.0
         ):
             # Same phrase coming back right after a hallucination loop.
+            metrics.count_drop("loop_guard")
             return
         if looped:
             # Show/speak a hallucinated repetition at most once.
+            metrics.count_drop("loop_guard")
             recent_loop_phrase = sentence
             recent_loop_at = now
         stamp = time.strftime("%H:%M:%S")
@@ -481,7 +514,7 @@ def run_my_to_en(
     # paused (VAD) and the transcript has settled (see settle_sec above).
     # Cutting at the first short silence froze a half-revised Raj tail and
     # changed the meaning, so the ASR's own settle time is respected.
-    from .vad import VoiceActivityDetector
+    from .vad import VoiceActivityDetector, pcm_rms
 
     vad = VoiceActivityDetector()
     vad_carry = bytearray()
@@ -497,7 +530,7 @@ def run_my_to_en(
             voiced, _active = vad.feed(frame)
             if voiced:
                 heard_voice = True
-        return heard_voice and vad.silence_frames * 0.02 >= pause_sec
+        return heard_voice and vad.silence_frames * 0.02 >= effective_pause
 
     def finalize_utterance() -> None:
         """Flush the current utterance as one complete chunk and reset the ASR."""
@@ -511,6 +544,7 @@ def run_my_to_en(
                 if refined.strip():
                     final_text = refined
             except Exception as exc:
+                metrics.count_error("asr")
                 emit(f"[{time.strftime('%H:%M:%S')}] asr error: {exc}")
             restarted = True
         if final_text and heard_voice:
@@ -529,19 +563,15 @@ def run_my_to_en(
         if on_partial is not None:
             on_partial("")
 
-    def discard_utterance() -> None:
-        """Drop ASR text produced without any voice (silence hallucination).
-
-        The VAD heard no voice at all in this utterance, so whatever the ASR
-        returned is noise: show nothing, translate/speak nothing and restart
-        the ASR session so the hallucinated text cannot accumulate in it.
-        """
+    def reset_utterance_quiet() -> None:
+        """Restart the ASR session and clear local state without emitting."""
         nonlocal segmenter, last_partial, unchanged, heard_voice, utterance_sec
         finish_utterance = getattr(asr, "finish_utterance", None)
         if callable(finish_utterance):
             try:
                 finish_utterance()
             except Exception as exc:
+                metrics.count_error("asr")
                 emit(f"[{time.strftime('%H:%M:%S')}] asr error: {exc}")
         segmenter = StreamingSegmenter()
         last_partial = ""
@@ -549,11 +579,30 @@ def run_my_to_en(
         utterance_sec = 0.0
         heard_voice = False
         vad.silence_frames = 0
+        vad_carry.clear()
         if on_partial is not None:
             on_partial("")
 
+    def discard_utterance() -> None:
+        """Drop ASR text produced without any voice (silence hallucination).
+
+        The VAD heard no voice at all in this utterance, so whatever the ASR
+        returned is noise: show nothing, translate/speak nothing and restart
+        the ASR session so the hallucinated text cannot accumulate in it.
+        """
+        metrics.count_drop("no_voice")
+        reset_utterance_quiet()
+
+    gate_open: Callable[[], bool] | None = None
+    if gate is not None:
+        if callable(gate):
+            gate_open = lambda: bool(gate())  # noqa: E731
+        else:
+            gate_open = gate.is_set
+
     asr.start()
     stopped = False
+    gate_was_open = False
     try:
         for pcm in source.frames():
             if stopping():
@@ -561,11 +610,34 @@ def run_my_to_en(
                 break
             if not pcm:
                 continue
+            if gate_open is not None:
+                is_open = gate_open()
+                if is_open and not gate_was_open:
+                    # Push-to-talk pressed: start a clean ASR session so no
+                    # stale audio/context from before leaks into this turn.
+                    reset_utterance_quiet()
+                    gate_was_open = True
+                elif not is_open:
+                    if gate_was_open:
+                        # Released: confirm the utterance right now (no
+                        # pause/settle wait); discard if no voice was heard.
+                        gate_was_open = False
+                        if heard_voice:
+                            finalize_utterance()
+                        elif last_partial.strip():
+                            discard_utterance()
+                        else:
+                            reset_utterance_quiet()
+                    # Gate closed: ignore mic audio entirely (ambient noise).
+                    continue
             block_sec = len(pcm) / 2 / SAMPLE_RATE
             utterance_sec += block_sec
             paused = audio_paused(pcm)
+            metrics.set_audio_level(pcm_rms(pcm), vad.noise)
             samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
+            started = time.perf_counter()
             text = asr.feed(samples)
+            metrics.record_stage("asr", time.perf_counter() - started)
             if text != last_partial:
                 if text.strip() and not heard_voice:
                     # VAD heard only silence in this utterance: the text is a
@@ -600,10 +672,17 @@ def run_my_to_en(
             # silence_sec.  A monologue running past max_utterance_sec is
             # finalized anyway so the ASR session never grows without bound.
             long_monologue = utterance_sec >= max_utterance_sec
-            if last_partial.strip() and (
+            has_text = bool(last_partial.strip())
+            ready = has_text or (finalize_on_pause and heard_voice)
+            if ready and (
                 long_monologue
-                or unchanged >= silence_sec
-                or (paused and unchanged >= effective_settle)
+                or (
+                    gate_open is None
+                    and (
+                        (has_text and unchanged >= silence_sec)
+                        or (paused and unchanged >= effective_settle)
+                    )
+                )
             ):
                 finalize_utterance()
         stopped = stopping()

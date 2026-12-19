@@ -4,25 +4,33 @@ from __future__ import annotations
 
 import os
 import subprocess
+import threading
 from pathlib import Path
+from typing import Any, Callable
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SWIFT_SOURCE = REPO_ROOT / "tools" / "SubtitleWindow.swift"
 BINARY = REPO_ROOT / ".cache" / "bin" / "SubtitleWindow"
+PTT_SWIFT_SOURCE = REPO_ROOT / "tools" / "PTTWindow.swift"
+PTT_BINARY = REPO_ROOT / ".cache" / "bin" / "PTTWindow"
 
 
 class SubtitleWindowError(RuntimeError):
     """Raised when the native helper cannot be built or started."""
 
 
-def ensure_binary() -> Path:
-    if not SWIFT_SOURCE.exists():
-        raise SubtitleWindowError(f"Missing helper source: {SWIFT_SOURCE}")
-    if BINARY.exists() and BINARY.stat().st_mtime >= SWIFT_SOURCE.stat().st_mtime:
-        return BINARY
-    BINARY.parent.mkdir(parents=True, exist_ok=True)
+class PTTOverlayError(RuntimeError):
+    """Raised when the push-to-talk overlay helper cannot be built or started."""
+
+
+def _ensure_binary(source: Path, binary: Path) -> Path:
+    if not source.exists():
+        raise SubtitleWindowError(f"Missing helper source: {source}")
+    if binary.exists() and binary.stat().st_mtime >= source.stat().st_mtime:
+        return binary
+    binary.parent.mkdir(parents=True, exist_ok=True)
     result = subprocess.run(
-        ["swiftc", "-O", str(SWIFT_SOURCE), "-o", str(BINARY)],
+        ["swiftc", "-O", str(source), "-o", str(binary)],
         capture_output=True,
         text=True,
     )
@@ -30,7 +38,15 @@ def ensure_binary() -> Path:
         raise SubtitleWindowError(
             (result.stderr or "swiftc failed").strip()
         )
-    return BINARY
+    return binary
+
+
+def ensure_binary() -> Path:
+    return _ensure_binary(SWIFT_SOURCE, BINARY)
+
+
+def ensure_ptt_binary() -> Path:
+    return _ensure_binary(PTT_SWIFT_SOURCE, PTT_BINARY)
 
 
 def _clean(text: str) -> str:
@@ -45,9 +61,17 @@ class SubtitleWindow:
     English big white on top, Burmese small dimmed below).
     """
 
-    def __init__(self, font: str = "Myanmar Sans Pro", primary: str = "my") -> None:
+    def __init__(
+        self,
+        font: str = "Myanmar Sans Pro",
+        primary: str = "my",
+        offset: tuple[int, int] | None = None,
+    ) -> None:
         self.font = font
         self.primary = "en" if primary == "en" else "my"
+        # Optional (dx, dy) shift from the default window position (Both mode
+        # opens two windows so the two directions do not overlap).
+        self.offset = offset
         self._process: subprocess.Popen[str] | None = None
 
     def start(self) -> None:
@@ -56,6 +80,10 @@ class SubtitleWindow:
         binary = ensure_binary()
         environment = dict(os.environ)
         environment["SUBTITLE_FONT"] = self.font
+        if self.offset is not None:
+            environment["SUBTITLE_WINDOW_OFFSET"] = f"{int(self.offset[0])},{int(self.offset[1])}"
+        else:
+            environment.pop("SUBTITLE_WINDOW_OFFSET", None)
         self._process = subprocess.Popen(
             [str(binary)],
             stdin=subprocess.PIPE,
@@ -93,3 +121,107 @@ class SubtitleWindow:
         except subprocess.TimeoutExpired:
             process.terminate()
             process.wait(timeout=5)
+
+
+class PTTOverlay:
+    """Small always-on-top "hold to talk" button (top-right corner).
+
+    Pressing the button makes the helper print ``down`` (on_press); releasing
+    it prints ``up`` (on_release).  Python can send ``idle`` / ``busy`` /
+    ``quit`` back over stdin to change the button state.
+    """
+
+    def __init__(
+        self,
+        on_press: Callable[[], None] | None = None,
+        on_release: Callable[[], None] | None = None,
+        font: str = "Myanmar Sans Pro",
+    ) -> None:
+        self.on_press = on_press
+        self.on_release = on_release
+        self.font = font
+        self._process: subprocess.Popen[str] | None = None
+        self._reader: threading.Thread | None = None
+
+    def start(self) -> None:
+        if self._process is not None:
+            return
+        try:
+            binary = ensure_ptt_binary()
+        except SubtitleWindowError as exc:
+            raise PTTOverlayError(str(exc)) from exc
+        environment = dict(os.environ)
+        environment["SUBTITLE_FONT"] = self.font
+        self._process = subprocess.Popen(
+            [str(binary)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            bufsize=1,
+            env=environment,
+        )
+        self._reader = threading.Thread(
+            target=self._read_loop,
+            args=(self._process,),
+            daemon=True,
+            name="ptt-overlay-reader",
+        )
+        self._reader.start()
+
+    def _read_loop(self, process: subprocess.Popen[str]) -> None:
+        if process.stdout is None:
+            return
+        try:
+            for line in process.stdout:
+                self._handle_line(line)
+        except (OSError, ValueError):
+            pass
+
+    def _handle_line(self, line: str) -> None:
+        command = line.strip()
+        if command == "down":
+            callback = self.on_press
+        elif command == "up":
+            callback = self.on_release
+        else:
+            return
+        if callback is None:
+            return
+        try:
+            callback()
+        except Exception:
+            pass
+
+    def set_state(self, state: str) -> None:
+        process = self._process
+        if process is None or process.poll() is not None or process.stdin is None:
+            return
+        try:
+            process.stdin.write(f"{state}\n")
+            process.stdin.flush()
+        except (BrokenPipeError, OSError, ValueError):
+            pass
+
+    def close(self) -> None:
+        if self._process is None:
+            return
+        process = self._process
+        self._process = None
+        if process.stdin is not None:
+            try:
+                process.stdin.close()
+            except (OSError, ValueError):
+                pass
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.terminate()
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+        reader = self._reader
+        self._reader = None
+        if reader is not None and reader.is_alive():
+            reader.join(timeout=1.0)

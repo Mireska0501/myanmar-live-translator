@@ -1,19 +1,70 @@
 # PROJECT_STATE.md — live_subtitle current state
 
-Snapshot for AI agents (last updated: 2026-12-19 00:55, Asia/Yangon).
-Read this first. Deeper reference: `AGENTS.md` (full design + history, Burmese),
-`MODELS.md` (model install runbook), `README.md` (Burmese user guide).
+Snapshot for AI agents (last updated: 2026-12-19 19:05, Asia/Yangon).
+**Read this file first** — §0 is the one-screen handoff. Deeper reference:
+`AGENTS.md` (full design + history, Burmese), `MODELS.md` (model install
+runbook), `README.md` (Burmese user guide), `.workbuddy-ai/memory/` (daily
+work logs).
+
+## 0. Status at a glance (handoff for the next agent)
+
+**Overall: feature-complete and working on macOS (Apple Silicon).** Every
+requested feature is implemented, covered by tests (**231 passed**, ~17 s)
+and smoke-tested live in the GUI. The tree is clean and pushed to
+`origin/main` (see §2). Model weights and settings live in `../.cache/`
+(outside git) — run `MODELS.md` steps if a model is missing.
+
+| Feature | Status | Where |
+|---|---|---|
+| EN→MY real-time (Qwen3-ASR → VoxNexus → subtitles → Howard TTS → stream/speakers) | Done, live-tested | `pipeline.py`, `asr.py`, `tts.py`, `web.py` |
+| MY→EN real-time (freococo / Raj / Nara SAR → MyanmarTranslator / VoxNexus → Kokoro / Howard / Nara) | Done, live-tested | `my_pipeline.py`, `my_asr.py`, `nara_sar_asr.py` |
+| Customize Models (input/output language + language-aware ASR/translator/TTS, saved on change) | Done | `gui.py` |
+| Both Customize (EN→MY + MY→EN in parallel, two box pairs, two floating subtitle windows) | Done, smoke-tested | `gui.py` (`Session.start_both`) |
+| Floating subtitle window (AppKit helper, 2 windows in Both mode) | Done | `ui.py`, `tools/SubtitleWindow.swift` |
+| LAN audio stream + subtitle page (`:8765`, `/pcm`, `/stream`, `/subtitle`) | Done | `web.py` |
+| Push-to-talk overlay for MY→EN (hold to talk, top-right) | Done | `tools/PTTWindow.swift`, `ui.py` (`PTTOverlay`) |
+| Diagnostics box (latencies, drops, queues, RSS) behind Options switch | Done | `metrics.py`, `gui.py` |
+| Help panel toggle (decluttered UI) | Done | `gui.py` (`on_help_toggle`) |
+| One-command launcher `./start.sh`, `live` command (`--install`/`--uninstall`/`--setup`) | Done | `start.sh`, `tests/test_launcher.py` |
+| Nara SAR ASR option (Burmese+English, ONNX CPU) | Done; latency tuned (background partial decode, own 0.6 s pause) | `nara_sar_asr.py` |
+| Runaway guards (VAD no-voice discard, repetition loop guard, bounded queues, 12 s cap) | Done, invariant — do not regress | §4 |
+
+**What "done" means here:** the user can run `live` (or `./start.sh`) and use
+all four GUI modes with real models on this Mac. No known blocking bugs.
+
+**Open / watch items (not blocking):**
+- One-off GUI process SIGSEGV (exit 139) after Howard TTS load on 2026-12-19;
+  not reproducible — treat as intermittent MLX/Metal crash, restart GUI.
+- Raj streaming can hallucinate in the settle window (guards reduce it);
+  freococo is the safe default in `make_my_asr()`.
+- Both mode: Burmese TTS from speakers re-enters the mic → use AirPods /
+  headphones (GUI only warns).
+- Nara SAR is utterance-level: background partial decode is display-only
+  (never emit partial text mid-speech — it duplicated audio/lost subtitles);
+  final decode runs at its 0.6 s pause (or 12 s monologue cap).
+- Heavy Both-mode combinations (e.g. Howard + Raj + VoxNexus) untested on
+  16 GB RAM; the light default stack measured ~1.7–2.0 GB RSS.
+
+**If you pick this up:**
+1. Run the clean-env test suite (§5) — expect 231 passed.
+2. Start the GUI (§5) if you need to smoke-test; in the agent environment it
+   must be a background task (no `nohup &`), check `curl 127.0.0.1:7860/`.
+3. Read §4 (invariants) before touching `pipeline.py` / `my_pipeline.py`;
+   read §6 (recent changes) for what was just changed and why.
+4. Do not commit/push/release/upload unless the user explicitly asks.
+5. Reply to the user in Burmese.
 
 ## 1. What this project is
 
 `live_subtitle` is a macOS (Apple Silicon) **real-time speech translation** app
-with a Gradio GUI and a CLI. Three directions:
+with a Gradio GUI and a CLI. Four modes:
 
 | Direction | Flow |
 |---|---|
 | **EN → MY** (`en2my`, default) | system audio (BlackHole 2ch) or mic → `UtteranceChunker` → **Qwen3-ASR-0.6B (MLX)** → translator (default **VoxNexus-MT-0.6B GGUF** via persistent CLI) → Burmese subtitles (terminal + always-on-top AppKit window) → optional TTS (**Howard 0.6B MLX**) streamed to LAN browser (`/pcm`, `/stream`) and/or local speakers / virtual mic. |
-| **MY → EN** (`my2en`) | mic or system audio → `make_my_asr()` (**freococo/myanmar_asr** CPU default, or **Raj-0.6B MLX streaming** via `MY_ASR=raj` / GUI) → `run_my_to_en()` VAD pause+settle endpoint → **MyanmarTranslator-210M-Pro** (or VoxNexus) → English subtitles → **Kokoro-82M** TTS (or Howard/Nara) → LAN stream and/or local speakers / BlackHole virtual mic. |
+| **MY → EN** (`my2en`) | mic or system audio → `make_my_asr()` (**freococo/myanmar_asr** CPU default, **Raj-0.6B MLX streaming** via `MY_ASR=raj` / GUI, or **Nara SAR** ONNX CPU Burmese+English via `MY_ASR=nara_sar` / GUI) → `run_my_to_en()` VAD pause+settle endpoint → **MyanmarTranslator-210M-Pro** (or VoxNexus) → English subtitles → **Kokoro-82M** TTS (or Howard/Nara) → LAN stream and/or local speakers / BlackHole virtual mic. |
 | **Customize Models** (`custom`) | User picks input language, output language, ASR, translator, TTS; language-aware choices; settings saved on every change and restored on next visit. |
+| **Both Customize** (`both`) | EN→MY and MY→EN run **in parallel on one machine**, each with its own translator/TTS instances, queues and input device: EN→MY = BlackHole 2ch → Qwen3-ASR → translator → TTS → speaker/headphone (AirPods); MY→EN = mic → freococo/Raj/Nara SAR → translator → TTS → virtual mic (BlackHole 16ch). History lines tagged `[en2my]`/`[my2en]`; combined status `EN→MY: … · MY→EN: …`; two box pairs (EN→MY: other person's English → Burmese; MY→EN: my Burmese → English); two floating subtitle windows when the option is on; models saved to `.cache/both_models.json`, routing to `.cache/both_routing.json`. |
 
 Default for CLI is text-only; audio is opt-in (`--web` / output modes). In the
 GUI the default output mode is `stream` (browser audio), stored in
@@ -31,40 +82,49 @@ third_party/           voxnexus-mt.cpp source/build (NOT in git)
 live_subtitle/         the project — its own standalone git repo (branch main)
 ```
 
-`live_subtitle/` git: last commit `1b53338 Add Gradio GUI and harden live EN->MY pipeline`;
-many uncommitted modifications/new files (all current work). **Do not commit,
-push, release or upload anything unless the user explicitly asks.**
+`live_subtitle/` git: branch `main`, remote `origin`
+(`https://github.com/kowinhtike/live_subtitle.git`). All current work
+(metrics, `start.sh` launcher, PTT overlay, Both Customize, Nara SAR ASR +
+latency fix, wiring fix, docs) is committed and pushed (2026-12-19); run
+`git log -1` for the exact HEAD. **Do not commit, push, release or upload
+anything unless the user explicitly asks.**
 
 ### Source files (`live_subtitle/src/live_subtitle/`)
 
 | File | Role |
 |---|---|
 | `cli.py` | argparse + EN→MY main loop (`run`, `_handle_chunk`); `--direction {en2my,my2en}`; `--gui`; `--english-only`; `--virtual-device`; rejects same input/output device. |
-| `gui.py` (2421 lines) | Gradio UI on `127.0.0.1:7860`: direction radio (`en2my`/`my2en`/`custom`), unified controls, audio output checkboxes (`stream`/`speakers`/`virtual`, order `AUDIO_MODE_ORDER`), device refresh, Start/Stop toggle, Customize Models accordion, `Session` thread + `gr.Timer(0.5)` polling, settings persistence (`CUSTOM_MODELS_PATH`, `OUTPUT_SETTINGS_PATH`). |
-| `capture.py` | `SoundDeviceSource` (bounded queue maxsize 50, drop-oldest), `WavFileSource` (ffmpeg), `list_devices()`, `reload_devices()`, `virtual_output_devices()`, `find_virtual_output()`. |
+| `gui.py` (~3300 lines) | Gradio UI on `127.0.0.1:7860`: direction radio (`en2my`/`my2en`/`custom`/`both`), unified controls, audio output checkboxes (`stream`/`speakers`/`virtual`, order `AUDIO_MODE_ORDER`), device refresh, Start/Stop toggle, Customize Models accordion, Both Customize accordion (6 model pickers incl. EN→MY ASR + routing), **Diagnostics box** (metrics), `Session` thread + `gr.Timer(0.5)` polling, settings persistence (`CUSTOM_MODELS_PATH`, `OUTPUT_SETTINGS_PATH`, `BOTH_MODELS_PATH`, `BOTH_ROUTING_PATH`, `UI_SETTINGS_PATH`). `Session.start_both()`/`_run_both()` run two legs in parallel; thread-local `_tls.leg` + `_leg_emit()` tag lines/status per leg. Help panel hidden behind `help_btn` (`on_help_toggle`). MY→EN push-to-talk: `ptt` flag → `PTTOverlay` + `_ptt_gate` (`_ptt_press`/`_ptt_release`, `set_leg_status`). |
+| `capture.py` | `SoundDeviceSource` (bounded queue maxsize 50, drop-oldest), `WavFileSource` (ffmpeg), `list_devices()`, `reload_devices()` (serialized with `_RELOAD_LOCK` for parallel legs), `virtual_output_devices()`, `find_virtual_output()`. |
 | `vad.py` | `VoiceActivityDetector` (20 ms frames, threshold 0.003, adaptive noise floor, hangover 200 ms), `UtteranceChunker`, `pcm_rms`. |
 | `asr.py` | `Transcriber` (Qwen3-ASR-0.6B-8bit MLX), `MockTranscriber`. |
 | `translator.py` | `Translator` (persistent VoxNexus CLI subprocess, stdin/stdout protocol) + `warm_burmese()` final-particle fix. |
-| `my_asr.py` | `RajStreamingASR` (mlx_qwen3_asr streaming, `chunk_size_sec=1.0`, `settle_sec=1.5`, `emit_while_speaking=True`, `finish_utterance()` restarts session), `make_my_asr(backend=None)` env `MY_ASR`. |
+| `my_asr.py` | `RajStreamingASR` (mlx_qwen3_asr streaming, `chunk_size_sec=1.0`, `settle_sec=1.5`, `emit_while_speaking=True`, `finish_utterance()` restarts session), `make_my_asr(backend=None)` env `MY_ASR` (`frecoco` default, `raj`, `nara_sar`). |
 | `freococo_asr.py` | `FrecocoASR` (23.8M Conformer CTC, CPU, re-decode every 0.4 s, `settle_sec=0.0`, `emit_while_speaking=False`, `format_text()` via pyidaungsu). |
+| `nara_sar_asr.py` | `NaraSarASR` (YeeNyunn/nara-sar: INT8 ONNX acoustic CPU + bundled LM beam decoder + syllable rules; utterance-level: partial re-decode every `decode_interval=1.0` s **in a background thread** (`feed()` never blocks; adaptive 2.5x last decode time; `wait_until_decoded()` for tests), display only — `stable_text=""`, `emit_while_speaking=False` because partial decodes are not prefix-stable (emitting them duplicated audio and lost subtitles); `threads=4` default; `settle_sec=0.0`, `pause_sec=0.6`, `finalize_on_pause=True`; `finish_utterance()` waits for any in-flight partial then decodes the full buffer at pause; trailing-silence trim, max 10 s chunks; `decoder=` injectable for tests). |
 | `my_translator.py` | `MyanmarTranslator` (210M-Pro, MPS bf16, `translate(text, direction=...)`), `VoxNexusMyTranslator`, `make_my_translator()`. |
 | `mytranslation.py` | `MyTranslationTranslator` (freococo/MyTranslation_300M_Base, MPS fp16, EN↔MY). |
-| `my_pipeline.py` (647 lines) | `run_my_to_en()` + `StreamingSegmenter`, `split_sentences`, `SentenceBuffer`, `collapse_repetitions()`, `is_repetition_loop()`. Contains VAD pause+settle endpoint, **VAD no-voice discard**, repetition-loop guard, monologue cap (12 s), bounded `jobs` queue (8, drop-oldest), Stop drain. |
+| `my_pipeline.py` (~750 lines) | `run_my_to_en()` + `StreamingSegmenter`, `split_sentences`, `SentenceBuffer`, `collapse_repetitions()`, `is_repetition_loop()`. Contains VAD pause+settle endpoint, **VAD no-voice discard**, repetition-loop guard, monologue cap (12 s), bounded `jobs` queue (8, drop-oldest), Stop drain, and optional **`gate`** (Event/callable) for push-to-talk: closed gate drops mic frames before VAD/ASR, opening resets the ASR session, closing finalizes immediately (no pause/settle wait). Per-ASR overrides: `settle_sec`, `emit_while_speaking`, `pause_sec` (Nara SAR 0.6), `finalize_on_pause` (finalize at VAD pause even before any partial text — needed when partial decode is async). |
+| `metrics.py` (new) | Thread-safe runtime diagnostics: rolling stage timings (`asr`/`translate`/`tts`, last/avg/max/p95, window 40), drop counters (TTS queue, translate queue, speaker backlog, browser queue, browser backlog, no-voice, loop guard), current queue-depth gauges, error counters, uptime, smoothed input RMS + VAD noise floor, current/peak RSS via libSystem on macOS (`/proc/self/statm` on Linux, `resource` fallback). `reset()` on each new GUI session; `format_text()` = basic panel, `format_advanced_text()` = switch-gated panel. |
 | `tts.py` | `HowardSpeaker`, `HowardFloatSpeaker`, `TTSWorker`, `LocalSpeakerSink` (persistent output stream, `MAX_BACKLOG_SEC=20`, `close(drain=...)`). |
 | `kokoro.py` | `KokoroSpeaker` (Kokoro-82M 4bit MLX, `am_liam`, 24 kHz) + `KokoroStreamSpeaker` PCM adapter. |
 | `nara.py` | `NaraSpeaker` (YeeNyunn/nara-mini-v1 ONNX CPU, voice `shoon`, 24 kHz; Burmese + English) and `NaraStreamSpeaker` (int16 PCM). |
-| `ui.py` + `tools/SubtitleWindow.swift` | AppKit floating subtitle window; stdin `english\tburmese\tprimary`; `primary="my"` (EN→MY) vs `"en"` (MY→EN, English top). Auto-compiles to `.cache/bin/SubtitleWindow`. |
+| `ui.py` + `tools/SubtitleWindow.swift` + `tools/PTTWindow.swift` | `SubtitleWindow`: AppKit floating subtitle window; stdin `english\tburmese\tprimary`; `primary="my"` (EN→MY) vs `"en"` (MY→EN, English top). `PTTOverlay`: small top-right always-on-top hold-to-talk button (`PTTWindow.swift`, `NSPanel` non-activating, floating, all-spaces/fullscreen); prints `down`/`up` on press/release (stdout) and accepts `idle`/`busy`/`quit` on stdin; closes on stdin EOF. Auto-compile to `.cache/bin/{SubtitleWindow,PTTWindow}`. |
 | `web.py` (586 lines) | `StreamHub` (subscriber queues maxsize 20), `StreamTTSWorker` (queue maxsize 3, drop-new), HTTP server (`/`, `/subtitle`, `/pcm` raw s16le 24 kHz, `/stream` MP3), `PAGE` JS player with `MAX_BACKLOG_SEC=4` backlog drop + auto-reconnect + `↻ Restart connection`. |
 | `dedup.py` | overlap word de-duplication. |
 | `run.sh` | wrapper: parent `.venv/bin/python`, `PYTHONPATH=src`, `HF_HOME=../.cache/huggingface`, `LANG=en_US.UTF-8`. |
+| `start.sh` (new) | One-command launcher, works from any cwd: no args → GUI; any CLI flag → CLI (`--cli`/`--gui` force mode); `--setup` creates parent venv + installs Python packages (not model weights); `--install` symlinks `live` + `live-subtitle` into first writable PATH dir (`~/.local/bin`); `--uninstall` removes only symlinks pointing to this script; preflight checks venv/packages/ffmpeg with actionable errors. |
 
-Tests: `tests/test_{vad,dedup,translator,ui,tts,pipeline,web,gui,my_pipeline,new_models}.py`
-(175 tests total). `MODELS.md`, `AGENTS.md`, `README.md`, `PROJECT_STATE.md` are docs.
+Tests: `tests/test_{vad,dedup,translator,ui,tts,pipeline,web,gui,my_pipeline,new_models,metrics,launcher}.py`
+(231 tests total). `MODELS.md`, `AGENTS.md`, `README.md`, `PROJECT_STATE.md` are docs.
 
 ### Saved settings / runtime state (parent `.cache/`)
 
 - `.cache/custom_models.json` — **current:** `{"source":"my","target":"en","asr":"raj","translator":"myanmar","tts":"nara"}`
 - `.cache/output_settings.json` — **current:** `{"modes":["stream"],"speaker_device":"auto","virtual_device":"2"}`
+- `.cache/ui_settings.json` — **current:** `{"ptt":true}` (Push-to-talk overlay checkbox; saved on every Start/Stop press)
+- `.cache/both_models.json` — **current:** `{"en2my":{"asr":"qwen3","translator":"mytranslation","tts":"nara"},"my2en":{"asr":"frecoco","translator":"myanmar","tts":"kokoro"}}`
+- `.cache/both_routing.json` — **current:** `{"mic":"default","speaker":"5","virtual":"2"}` (speaker 5 = MacBook Air Speakers from the smoke test; user picks AirPods in the GUI)
 - `.cache/gui-history.json`, `.cache/huggingface/`, `.cache/models/`, `.cache/bin/`, `live_subtitle/.cache/bin/`.
 
 ## 3. Models and paths (weights live outside git)
@@ -77,6 +137,7 @@ Tests: `tests/test_{vad,dedup,translator,ui,tts,pipeline,web,gui,my_pipeline,new
 | VoxNexus engine CLI | `voxnexus-mt.cpp` | `third_party/voxnexus-mt.cpp/build/bin/voxnexus-mt-cli` |
 | MY→EN ASR (fast, default in `make_my_asr`) | `freococo/myanmar_asr` | `.cache/models/myanmar-asr-freococo` |
 | MY→EN ASR (streaming MLX) | `aungzaythant/Raj-0.6B` | `.cache/models/raj-0.6b-mlx/mlx` |
+| MY→EN ASR (Burmese + English, ONNX CPU) | `YeeNyunn/nara-sar` (INT8 ONNX + LM) | `.cache/models/nara-sar` |
 | Translator MY↔EN | `freococo/MyanmarTranslator-210M-Pro` | `.cache/models/myanmar-translator-210m` |
 | Translator EN↔MY | `freococo/MyTranslation_300M_Base` | `.cache/models/mytranslation-300m` |
 | TTS English | `mlx-community/Kokoro-82M-4bit` (`am_liam`) | `.cache/models/kokoro-82m` |
@@ -121,10 +182,64 @@ Install steps / env overrides: `MODELS.md`.
    superseded by the Nara integration; verify quality if issues arise.)
 9. **User conventions**: reply in Burmese; never publish/upload artifacts or
    create GitHub releases without an explicit request in that turn.
+10. **Both Customize** (`both`): two independent legs (never share a
+    translator instance — one leg would block the other). EN→MY always uses
+    system audio (BlackHole 2ch) + speaker/headphone output (AirPods
+    recommended; echo warning only, not enforced); MY→EN always uses the
+    selected mic + virtual mic output on a **different** BlackHole device
+    (16ch; same device rejected). Audio-output checkboxes and Source radio
+    are hidden in Both mode; mic/speaker/virtual pickers stay visible.
+    Model/routing changes save on every change; `_leg_emit()` keeps leg
+    tags on lines emitted from worker threads (MY→EN translation thread).
+    EN→MY ASR is a dropdown too (`both_en_asr`); it lists only `qwen3` for
+    now (`BOTH_EN_ASR` filter) so future EN→MY ASR models just need adding
+    to `BOTH_EN_ASR` / `both_model_choices()`.
+11. **Both mode boxes + floating windows**: the single English/မြန်မာ pair is
+    hidden in Both mode and replaced by two pairs (EN→MY: English source →
+    Burmese translation; MY→EN: Burmese source → English translation), fed
+    by `Session.both_en_src` / `both_my_out` / `both_my_src` / `both_en_out`.
+    With Floating subtitle window checked, Both opens **two** SubtitleWindow
+    processes: EN→MY at the default position (`primary="my"`), MY→EN offset
+    by `BOTH_MY2EN_WINDOW_OFFSET = (0, 300)` via `SUBTITLE_WINDOW_OFFSET`
+    env (`primary="en"`). `refresh()`/timer outputs = 14; `on_direction_change`
+    returns 19 updates.
+12. **Help toggle (decluttered UI)**: all usage/instruction text lives in a
+    hidden `help_group` column at the top (intro Markdown + `mode_note` +
+    `Setup guide` accordion) toggled by the small `help_btn` button
+    (`📖 အသုံးပြုနည်း / Help ပြရန်` ↔ `✖ အသုံးပြုနည်း ပိတ်ရန်`). State is
+    `help_open = gr.Checkbox(value=False, visible=False)` (a `gr.State` is NOT
+    exposed to `gradio_client`; the hidden checkbox is). No `info=` help
+    strings on any component; labels are short (Direction, ASR, Translator,
+    TTS, Both · …, Microphone input, Audio output, …). `on_help_toggle(opened)`
+    returns `(show, gr.update(visible=show), gr.update(value=...))`.
+13. **Push-to-talk overlay (MY→EN)**: Options checkbox `🎤 Push-to-talk
+    overlay (MY→EN — ဖိထားမှ ဖမ်း)` (`ptt`, persisted in
+    `.cache/ui_settings.json`, `on_toggle` input #21) → when a session with
+    `ptt=True` runs (Both mode's MY→EN leg or MY→EN / custom-my→en with mic
+    source), `Session._run_my2en` starts `PTTOverlay` (top-right `NSPanel`,
+    non-activating so Chrome/OmeTV keeps focus, visible over fullscreen) and
+    passes `self._ptt_gate` (`threading.Event`) to `run_my_to_en(gate=...)`.
+    Overlay button press → stdout `down` → `_ptt_press` (gate set, status
+    `● ဖမ်းနေတယ် — …`); release → `up` → `_ptt_release` (gate cleared,
+    status `⏳ ဘာသာပြန်နေတယ် — …` then back to `🎤 PTT — ဖိထားပြီး ပြောပါ`
+    after 3 s). Pipeline: gate closed = mic frames dropped before VAD/ASR;
+    gate open = ASR session reset + normal feed; gate close = immediate
+    finalize (no pause/settle wait; `heard_voice` False → discard). EN→MY leg
+    is never gated. Overlay closes on session end / Stop (stdin EOF). If the
+    overlay helper fails to build/start, the leg falls back to normal
+    always-listening (no gate).
 
 ## 5. Run / test commands
 
-From `live_subtitle/`:
+From `live_subtitle/` (recommended single command):
+
+```bash
+./start.sh                                      # one command → GUI (no flags needed)
+./start.sh --direction my2en                    # any CLI flag → CLI mode
+./start.sh --setup                              # first-time venv + packages
+```
+
+Lower-level equivalents:
 
 ```bash
 ./run.sh --gui                                  # Gradio UI → http://127.0.0.1:7860/
@@ -144,7 +259,7 @@ CLI flags: `--source {auto,blackhole,mic,file}`, `--file`, `--device`,
 `--debug`, `--english-only`, `--no-asr`, `--direction {en2my,my2en}`,
 `--virtual-device`, `--gui`.
 
-Tests (clean env; 175 pass in ~12 s):
+Tests (clean env; **231 pass** in ~17 s):
 
 ```bash
 env -i HOME="$HOME" \
@@ -165,12 +280,156 @@ curl -s --retry 40 --retry-delay 1 --retry-connrefused -o /dev/null -w "gui=%{ht
 # smoke: gradio_client Client("http://127.0.0.1:7860/").predict(api_name="/on_load_custom")
 ```
 
-The server task running in the current agent session is `9ZMphv` (started
-2026-12-19 00:44 with the VAD-guard code). Background tasks do not survive
-the session; restart as above if the GUI is unreachable.
+The server task running in the current agent session is `p3EzkV` (started
+2026-12-19 with the Nara SAR background partial decode + pause fix; previous
+tasks: `Sbgi3n`, `AaMQyB`, `CmamEY` after the `on_direction_change` wiring
+fix, `zkU8gA` crashed once with exit 139 right after loading Howard TTS —
+could not be reproduced on restart, see gotchas). Background tasks do not survive the session; restart
+as above if the GUI is unreachable.
 
 ## 6. Recent changes (newest first)
 
+- **2026-12-19 — Nara SAR latency fix without mid-speech emission
+  (background partial decode + own pause)**: `NaraSarASR` now re-decodes the
+  growing buffer in a background worker thread (`feed()` returns immediately,
+  partial text updates asynchronously for display only; `stable_text` stays
+  `""`, `emit_while_speaking=False`, so no duplicate audio / vanishing
+  subtitles), stretches the next partial to `max(1.0, last_decode_sec*2.5)`,
+  defaults to `threads=4` (decode ~25–30% faster: 9.5 s → 0.71 s, 3 s →
+  0.22 s) and declares `pause_sec=0.6`, `finalize_on_pause=True`.
+  `my_pipeline.run_my_to_en()` honors `asr.pause_sec` (was fixed 0.8 s) and
+  `asr.finalize_on_pause` (finalize at a VAD pause even if no partial text
+  exists yet — previously a short utterance with Nara SAR's 2 s partial
+  interval waited for the first decode before it could finalize).
+  `finish_utterance()` waits for any in-flight partial then decodes the full
+  buffer; a generation counter drops stale results. Tests 228 → **231**
+  (background non-blocking feed + finish waits, adaptive interval,
+  finalize-on-pause without partial text). Real-time paced simulation: 4
+  sentences separated by ~1 s pauses → translated 0.25–0.3 s after each
+  sentence ends (no duplicates); 5 s continuous speech → translated 1.25 s
+  after speech end (0.6 s pause + ~0.4 s decode + pipeline), 2 unique
+  sentences. GUI restarted as task `p3EzkV`.
+
+- **2026-12-19 — reverted Nara SAR streaming emission (duplicate audio /
+  missing subtitles)**: exposing Nara SAR partial decodes as `stable_text`
+  (`emit_while_speaking=True`) made the segmenter cut sentences from partial
+  decodes, but Nara SAR partial decodes are **not prefix-stable** — the next
+  decode rewrites earlier words/spacing, `StreamingSegmenter.update` trimmed
+  `spoken` back to the common prefix and re-emitted the same sentence (TTS
+  spoke twice) while `on_partial(segmenter.pending(text))` showed only the
+  tail/empty (subtitles disappeared). Reverted `nara_sar_asr.py` to
+  `emit_while_speaking=False`, `stable_text=""`, `decode_interval=2.0` (no
+  adaptive step), `my_pipeline.py` to plain `StreamingSegmenter()`, and the
+  tests to the pre-change set; **228 passed**. GUI restarted as task
+  `Sbgi3n`. Latency ideas that keep final-only emission are under discussion
+  (shorter pause for Nara SAR, non-blocking partial decode, faster final
+  decode) — do not re-enable partial emission without prefix-stability.
+
+- **2026-12-19 — fix `on_direction_change` wiring + GUI crash restart**:
+  `direction.change(...)` outputs list had only 17 components while the
+  handler returns 19 (missing `single_boxes_row`, `both_boxes_row`) — Gradio
+  logged `returned too many output values (needed: 17, returned: 19)` and
+  silently dropped the last two updates, so the single vs Both box rows
+  did not toggle on direction change. Added the two rows to the wiring and
+  a regression test (`test_direction_change_wiring_matches_handler_outputs`,
+  tests 227 → **228**). Restarted GUI (task `CmamEY`); no more Gradio
+  warnings; EN→MY (Howard) start smoke-tested OK both fresh and after a
+  Nara SAR session in the same process.
+
+- **2026-12-19 — Nara SAR ASR option (MY→EN / Customize / Both)**: new
+  `nara_sar_asr.py` wrapping `YeeNyunn/nara-sar` (325M omniASR-CTC fine-tune;
+  INT8 ONNX acoustic ~366 MB + 84 MB character LM + beam decoder; Burmese,
+  English, mixed). Utterance-level: buffers audio, optional partial decode
+  every 2 s for live display, `finish_utterance()` decodes the complete
+  utterance at pause (`settle_sec=0.0`, `emit_while_speaking=False`);
+  trailing-silence trim before decode (avoids stray final syllable, faster);
+  `NARA_SAR_MODEL` env override. `make_my_asr('nara_sar')` / `MY_ASR=nara_sar`.
+  GUI id `nara_sar` (label `Nara SAR — မြန်မာ + English (ONNX CPU)`, short
+  name `Nara SAR (ONNX)`) in ASR choices for input `my`/`en`, Customize,
+  Both MY→EN (`BOTH_MY_ASR`), CLI env. Model files downloaded to
+  `.cache/models/nara-sar` (INT8 ONNX, not the 1.3 GB fp32/torch copies).
+  Benchmark (M4, 2 threads): 3.1 s Burmese clip → 0.32–0.42 s decode;
+  5.6 s English clip → 0.6–0.7 s final decode, partial decodes every 2 s
+  add ~0.6 s total feed blocking. Tests 221 → **227** (wrapper streaming/
+  reset, helpers, factory, real-model decode, GUI choices/notes). Live
+  smoke (`zkU8gA`): `/on_load_custom` ASR choices `[frecoco, raj, nara_sar]`,
+  Customize MY→EN with `nara_sar` starts and reaches PTT listening status,
+  Stop clean; saved custom settings restored to `raj` afterwards.
+
+- **2026-12-19 — Push-to-talk overlay (hold-to-talk, top-right)**: new
+  `tools/PTTWindow.swift` + `PTTOverlay` in `ui.py` (prints `down`/`up`,
+  accepts `idle`/`busy`/`quit`, top-right floating non-activating panel);
+  `run_my_to_en(gate=...)` gate logic; `Session._ptt_gate`,
+  `_ptt_press`/`_ptt_release`, `set_leg_status`, `ptt` flag on
+  `start`/`start_both`/`_run`/`_run_my2en`; Options checkbox `ptt_overlay`
+  (persisted `.cache/ui_settings.json`, `on_toggle` 21 inputs); Help text
+  updated. Fixed argument-order bug where `use_ptt` landed in `window_offset`
+  of `_run`. Tests 208 → **221** (pipeline gate: closed drops frames, release
+  finalizes immediately, long pause while held waits for release, no-voice
+  release discards; overlay callback/state tests; GUI settings + session PTT
+  tests). Live smoke (`mK2ozj`): overlay appears top-right; simulated
+  mouse press/release → status `● ဖမ်းနေတယ်` → `⏳ ဘာသာပြန်နေတယ်` →
+  `🎤 PTT — ဖိထားပြီး ပြောပါ`; ambient audio while not held ignored (0
+  history lines); held playback of `my2en_demo.wav` into BlackHole 2ch →
+  `MY:` + `EN:` lines; Stop → overlay process closed, status `ရပ်ထားတယ်`.
+
+- **2026-12-19 — short `live` command**: `start.sh` gained `--install`
+  (symlinks `live` and `live-subtitle` into the first writable dir among
+  `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`) and `--uninstall`
+  (removes only symlinks pointing at this script). Installed on this machine
+  at `~/.local/bin/live` → `start.sh`; `live --help` / `live --list-devices`
+  verified from `/tmp`. Tests 205 → **208** (`test_launcher.py`: install
+  creates + runs symlink, uninstall removes, foreign file untouched).
+
+- **2026-12-19 — Help toggle (decluttered UI)**: removed every inline `info=`
+  help string and shortened component labels; moved the intro Markdown,
+  `mode_note` and `SETUP_GUIDE` accordion into a hidden `help_group` column
+  toggled by a small top button (`help_btn`), with hidden
+  `help_open = gr.Checkbox` state and `on_help_toggle`. Tests 204 → **205**
+  (`test_usage_text_is_hidden_behind_help_toggle`); live `/on_help_toggle`
+  verified via `gradio_client` (`predict(False)` → `True`, `predict(True)` →
+  `False`); served config shows the help column hidden and the button label.
+
+- **2026-12-19 — Both mode: two box pairs + two floating windows**: the
+  GUI hides the single English/မြန်မာ pair in Both mode and shows two pairs
+  (EN→MY = other person: English → Burmese; MY→EN = me: Burmese → English);
+  Session tracks `both_en_src`/`both_my_out`/`both_my_src`/`both_en_out`
+  (partials per leg too). With Floating subtitle window on, Both opens two
+  SubtitleWindow helpers — EN→MY default position, MY→EN offset (0, 300) via
+  new `SUBTITLE_WINDOW_OFFSET` env in `SubtitleWindow.swift` and
+  `SubtitleWindow(offset=...)` in `ui.py`. Also added the EN→MY ASR dropdown
+  (`both_en_asr`, currently `qwen3` only). Tests 201 → **204**; smoke: two
+  windows alive while Both runs (pgrep = 2 → 0 after stop), EN→MY pair filled
+  from a BlackHole test clip.
+- **2026-12-19 — Both Customize mode (parallel EN→MY + MY→EN)**: new `both`
+  direction in the GUI with its own accordion (EN→MY translator/TTS, MY→EN
+  ASR/translator/TTS; defaults Qwen3 + MyTranslation-300M + Nara and
+  freococo + MyanmarTranslator-210M-Pro + Kokoro). `Session.start_both()` /
+  `_run_both()` spawn one thread per leg with separate translator/TTS
+  instances; mic/speaker/virtual pickers selectable, saved to
+  `.cache/both_models.json` / `.cache/both_routing.json`; EN→MY ASR is also
+  a dropdown (currently only `qwen3`; `on_toggle` 20 inputs, `on_load_both`
+  7 outputs); history lines
+  tagged `[en2my]`/`[my2en]`, combined status, per-leg partials;
+  `reload_devices()` serialized; tests 191 → **201**. Smoke test: both legs
+  listening, EN→MY translated test audio, MY→EN translated the echoed
+  Burmese TTS back to English (speakers → mic loop; use AirPods), RSS
+  ~1.7–2.0 GB (peak 3.1 GB), stop clean.
+- **2026-12-19 — One-command launcher**: new `start.sh` (chmod +x) resolves
+  paths from any cwd, defaults to GUI, auto-selects CLI when flags are given,
+  `--cli`/`--gui` force mode, `--setup` creates the parent venv and installs
+  documented packages (not model weights), preflight checks venv/imports/ffmpeg;
+  tests 188 → **191**; README + snapshot updated.
+- **2026-12-19 — Advanced diagnostics (switch-gated)**: `metrics.py` adds
+  p95, queue-depth gauges, error counters, uptime; GUI Options checkbox
+  `Advanced diagnostics` reveals a second textbox (default hidden), updated by
+  the same timer. LAN page POSTs `/drop` so client-side backlog drops are
+  counted. Errors instrumented in CLI/MY→EN/TTs/stream; tests 185 → **188**.
+- **2026-12-19 — Observability dashboard**: new `metrics.py` (rolling stage
+  latencies, drop reasons, input RMS/noise floor, current/peak RSS), wired into
+  CLI/EN→MY, MY→EN, TTS workers, sinks and stream hub; GUI Diagnostics box
+  updated by the existing `gr.Timer(0.5)`; `Session.start()` resets metrics;
+  tests 175 → **185**; docs updated.
 - **2026-12-19 — VAD no-voice guard** (`my_pipeline.py`): `heard_voice`
   gating + `discard_utterance()`; tests 173 → **175**; docs + memory updated.
 - **2026-12-19 — MY→EN runaway fix** (Raj streaming repetition loop):
@@ -197,11 +456,34 @@ the session; restart as above if the GUI is unreachable.
   speech (voice was heard), a hallucinated replacement can still slip
   through — treat Raj output with care; freococo is the safer fast default in
   `make_my_asr()`, while saved GUI selection currently uses Raj + Nara.
-- `StreamTTSWorker` queue (3) drops new sentences silently when full; not yet
-  discussed with user.
+- `StreamTTSWorker` queue (3) still drops new sentences when full, but the
+  drop is now counted in the GUI Diagnostics box (`TTS queue N`) instead of
+  being silent. Browser-side 4 s backlog drops are reported by the LAN page to
+  `POST /drop` and counted as `browser backlog` (landing page must be open;
+  no authentication on the local stream port).
 - Howard cold load ~30 s, warm ~5 s; TTS latency ~1.5 s accepted by user.
-- 16 GB RAM: do not load EN→MY and MY→EN model sets simultaneously.
+- 16 GB RAM: the light Both-mode stack (Qwen3 + MyTranslation-300M + Nara +
+  freococo + MyanmarTranslator-210M-Pro + Kokoro) measured ~1.7–2.0 GB RSS
+  (peak ~3.1 GB) on the M4 16 GB — fits, but avoid extra heavy apps; heavy
+  combinations (e.g. Howard 0.6B + Raj + VoxNexus) were not tested in Both
+  mode.
+- One-off GUI crash: task `zkU8gA` exited with 139 (SIGSEGV) after ~9.5 min
+  right after `Loaded speech tokenizer ...` (Howard TTS load) with no Python
+  traceback. Could not reproduce on restart (EN→MY with Howard started fine
+  fresh and after a Nara SAR ONNX session). Treat as an intermittent native
+  (MLX/Metal) crash; if it recurs, restart `./run.sh --gui`.
+- Both mode echo: EN→MY Burmese TTS played on speakers re-enters the mic
+  and MY→EN translates it back (observed in the smoke test). Use AirPods /
+  headphones for the speaker device; the GUI only shows a warning.
+- freococo/Raj/Nara SAR ASR in Both mode: mic input is always live while the leg
+  runs; silence hallucination is guarded by the same VAD/loop guards as
+  MY→EN. Nara SAR is utterance-level (no live translation while speaking;
+  background partial decode is display-only; final decode 0.2–0.7 s for
+  1–9.5 s audio on CPU with 4 threads, ~450 MB model files) — accurate
+  Burmese/English output but slower than freococo. It finalizes at a 0.6 s
+  VAD pause, so sentence pauses give near-sentence latency; continuous
+  speech waits for the pause (or the 12 s monologue cap).
 - MacBook Air mic ambient RMS ~0.003–0.057; VAD threshold 0.003 may not pause —
   `silence_sec` fallback handles it.
 - Full history and rationale: `AGENTS.md` (very long, Burmese) and
-  `.workbuddy-ai/memory/2026-12-17.md`, `2026-12-18.md`.
+  `.workbuddy-ai/memory/2026-12-17.md`, `2026-12-18.md`, `2026-12-19.md`.

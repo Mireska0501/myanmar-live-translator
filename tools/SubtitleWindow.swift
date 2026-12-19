@@ -83,7 +83,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var burmeseSmallFont: NSFont!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let frame = NSRect(x: 120, y: 120, width: minWidth, height: minHeight)
+        // Optional "dx,dy" shift from the default origin (Both mode opens two
+        // windows: EN→MY at the default spot, MY→EN shifted up).
+        var originX: CGFloat = 120
+        var originY: CGFloat = 120
+        let offsetText = ProcessInfo.processInfo.environment["SUBTITLE_WINDOW_OFFSET"] ?? ""
+        let offsetParts = offsetText.split(separator: ",")
+        if offsetParts.count == 2,
+           let dx = Double(offsetParts[0]),
+           let dy = Double(offsetParts[1]) {
+            originX += CGFloat(dx)
+            originY += CGFloat(dy)
+        }
+        let frame = NSRect(x: originX, y: originY, width: minWidth, height: minHeight)
 
         window = NSWindow(
             contentRect: frame,

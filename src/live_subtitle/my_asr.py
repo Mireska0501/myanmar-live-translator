@@ -123,11 +123,16 @@ def make_my_asr(backend: str | None = None) -> object:
 
     Temporarily (2026-12-18) the default is freococo/myanmar_asr — a 23.8M
     Conformer that decodes an utterance in ~10–30 ms on CPU.  Set
-    ``MY_ASR=raj`` to go back to the Raj-0.6B MLX streaming model.
+    ``MY_ASR=raj`` to go back to the Raj-0.6B MLX streaming model, or
+    ``MY_ASR=nara_sar`` to use Nara SAR (ONNX CPU, Burmese + English).
     """
     choice = (backend or os.environ.get("MY_ASR", "frecoco")).strip().lower()
     if choice in {"raj", "raj-0.6b", "qwen"}:
         return RajStreamingASR()
+    if choice in {"nara_sar", "nara-sar", "narasr", "sar"}:
+        from .nara_sar_asr import NaraSarASR
+
+        return NaraSarASR()
     from .freococo_asr import FrecocoASR
 
     return FrecocoASR()

@@ -11,6 +11,7 @@
 | English → မြန်မာ ဘာသာပြန် | `voxnexusai/VoxNexus-MT-0.6B-GGUF` → `VoxNexus-MT-0.6B-Q4_0.gguf` | https://huggingface.co/voxnexusai/VoxNexus-MT-0.6B-GGUF (**gated**) | `../.cache/models/VoxNexus-MT-0.6B-Q4_0.gguf` | ~346 MB | VoxNexus Community License 1.0 + Gemma terms |
 | ဘာသာပြန် engine (CLI) | `voxnexus-mt.cpp` → `voxnexus-mt-cli` | https://github.com/VoxNexusAI/voxnexus-mt.cpp | `../third_party/voxnexus-mt.cpp/build/bin/voxnexus-mt-cli` | source+build ~255 MB | MIT (repo ရဲ့ license ကြည့်ပါ) |
 | MY→EN ASR | `aungzaythant/Raj-0.6B` (`mlx/*`) | https://huggingface.co/aungzaythant/Raj-0.6B | `../.cache/models/raj-0.6b-mlx/mlx/` | ~1.02 GB | — (model card ကြည့်ပါ) |
+| MY→EN ASR (ရွေးချယ် — မြန်မာ + English, ONNX CPU) | `YeeNyunn/nara-sar` (`onnx/acoustic.onnx` INT8, `language.lm`, `sar.json`, `sar_decoder.py`, `sar_syllables.py`, `tokenizer.model`, `config.json` — `model.safetensors`/fp32 ONNX မလိုဘူး) | https://huggingface.co/YeeNyunn/nara-sar | `../.cache/models/nara-sar/` | ~450 MB (INT8) | Apache-2.0 |
 | MY→EN ဘာသာပြန် | `freococo/MyanmarTranslator-210M-Pro` | https://huggingface.co/freococo/MyanmarTranslator-210M-Pro | `../.cache/models/myanmar-translator-210m/` | ~424 MB | — (model card ကြည့်ပါ) |
 | MY→EN English TTS | `mlx-community/Kokoro-82M-4bit` + `voices/am_liam.safetensors` | https://huggingface.co/hexgrad/Kokoro-82M | `../.cache/models/kokoro-82m/` | ~283 MB | Apache-2.0 |
 | Customize Models — ဘာသာပြန် အသစ် (EN ↔ MY) | `freococo/MyTranslation_300M_Base` (root files ပဲ: `model.safetensors`, `tokenizer.model`, `config.json`, `modeling_mytranslation.py`, `configuration_mytranslation.py`, …) | https://huggingface.co/freococo/MyTranslation_300M_Base | `../.cache/models/mytranslation-300m/` | ~600 MB | — (model card ကြည့်ပါ) |
@@ -103,6 +104,15 @@ mkdir -p "$HF_HOME" "$WORKSPACE/.cache/models"
 # Raj-0.6B MLX — fallback (`MY_ASR=raj`)
 ../.venv/bin/hf download aungzaythant/Raj-0.6B --include "mlx/*" \
   --local-dir "$WORKSPACE/.cache/models/raj-0.6b-mlx"
+# Nara SAR ASR — မြန်မာ + English (ONNX INT8 CPU, ~450 MB; `MY_ASR=nara_sar` / GUI)
+../.venv/bin/hf download YeeNyunn/nara-sar \
+  --include "onnx/acoustic.onnx" --include "language.lm" --include "sar.json" \
+  --include "tokenizer.model" --include "sar_decoder.py" --include "sar_syllables.py" \
+  --include "sar_acoustic.py" --include "transcribe.py" --include "config.json" \
+  --include "LICENSE" --include "NOTICE" --include "ATTRIBUTION.md" \
+  --include "BRANDING.md" --include "THIRD_PARTY.md" --include "LICENSES/*" \
+  --include "release_manifest.json" --include "SHA256SUMS" \
+  --local-dir "$WORKSPACE/.cache/models/nara-sar"
 ../.venv/bin/hf download freococo/MyanmarTranslator-210M-Pro \
   --local-dir "$WORKSPACE/.cache/models/myanmar-translator-210m"
 ../.venv/bin/hf download mlx-community/Kokoro-82M-4bit \
@@ -185,6 +195,7 @@ Model တွေကို အခြားနေရာမှာ ထားချင
 | `VOXNEXUS_CLI` | `../third_party/voxnexus-mt.cpp/build/bin/voxnexus-mt-cli` |
 | (MY→EN) freococo/myanmar_asr (default) | `../.cache/models/myanmar-asr-freococo` (`FREOCOCO_ASR_MODEL`) |
 | (MY→EN) Raj model (`MY_ASR=raj`) | `../.cache/models/raj-0.6b-mlx/mlx` (class attr `RajStreamingASR.DEFAULT_MODEL`) |
+| (MY→EN) Nara SAR model (`MY_ASR=nara_sar`) | `../.cache/models/nara-sar` (`NARA_SAR_MODEL`) |
 | (MY→EN) Translator model | `../.cache/models/myanmar-translator-210m` (`MyanmarTranslator.DEFAULT_MODEL`); `MY_TRANSLATOR_DEVICE`, `MY_TRANSLATOR_DTYPE` |
 | (MY→EN) Kokoro model | `../.cache/models/kokoro-82m` (`KokoroSpeaker.DEFAULT_MODEL`, voice `am_liam`) |
 

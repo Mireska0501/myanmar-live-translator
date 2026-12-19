@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import queue
 import subprocess
+import threading
 import wave
 from pathlib import Path
 from typing import Iterator
+
+from . import metrics
 
 SAMPLE_RATE = 16_000
 BLOCK_SAMPLES = 1_600  # 100 ms
@@ -93,6 +96,7 @@ class SoundDeviceSource(AudioSource):
                     pass
                 try:
                     queue_.put_nowait(block)
+                    metrics.set_gauge("capture_queue", queue_.qsize())
                 except queue.Full:
                     pass
 
@@ -106,7 +110,9 @@ class SoundDeviceSource(AudioSource):
         ):
             while True:
                 try:
-                    yield queue_.get(timeout=0.5)
+                    block = queue_.get(timeout=0.5)
+                    metrics.set_gauge("capture_queue", queue_.qsize())
+                    yield block
                 except queue.Empty:
                     continue
 
@@ -117,21 +123,26 @@ def list_devices() -> list[dict]:
     return list(sd.query_devices())
 
 
+_RELOAD_LOCK = threading.Lock()
+
+
 def reload_devices() -> list[dict]:
     """Re-enumerate audio devices.
 
     PortAudio keeps the CoreAudio device list it saw at start-up, so AirPods /
     Bluetooth devices connected later only show up after PortAudio is
-    re-initialized.  Only call this while no audio stream is open.
+    re-initialized.  Only call this while no audio stream is open.  Both-mode
+    starts two pipelines at once, so serialize the PortAudio reset.
     """
     import sounddevice as sd
 
-    try:
-        sd._terminate()
-        sd._initialize()
-    except Exception:
-        pass
-    return list_devices()
+    with _RELOAD_LOCK:
+        try:
+            sd._terminate()
+            sd._initialize()
+        except Exception:
+            pass
+        return list_devices()
 
 
 def find_device(name_part: str = "blackhole") -> int | None:

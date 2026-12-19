@@ -295,6 +295,79 @@ def test_streaming_segmenter_falls_back_to_space_without_clause_word():
     assert chunks[0].endswith("စကားလုံး")
 
 
+def test_run_my_to_en_nara_sar_finalizes_at_pause_without_partial_text():
+    """Nara SAR's partial decode is asynchronous: the pipeline must finalize
+    at its own pause even if no partial text arrived yet."""
+
+    class FakeSource:
+        def frames(self):
+            # 0.6 s of voice, then 0.7 s of silence.
+            for _ in range(6):
+                yield (b"\x00\x20" * 1600)
+            for index in range(7):
+                yield (b"\x00\x00" * 1600)
+                if index == 2:
+                    # 0.3 s pause reached: finalized before the silence ends.
+                    assert asr.finished, "should finalize at the VAD pause"
+
+    class FakeASR:
+        settle_sec = 0.0
+        emit_while_speaking = False
+        finalize_on_pause = True
+        pause_sec = 0.3
+
+        def __init__(self):
+            self.stable_text = ""
+            self.finished = False
+
+        def start(self):
+            return self
+
+        def feed(self, samples):
+            # No partial text while speaking (background decode in progress).
+            return ""
+
+        def finish_utterance(self):
+            self.finished = True
+            return "မင်္ဂလာပါ။"
+
+        def finish(self):
+            return ""
+
+    class FakeTranslator:
+        def __init__(self):
+            self.calls = []
+
+        def translate(self, text):
+            self.calls.append(text)
+            return "Hello."
+
+    class FakeTTS:
+        def synthesize(self, text):
+            return np.full(800, 0.1, dtype=np.float32), 24000
+
+    class FakeSink:
+        def write(self, pcm, rate):
+            pass
+
+        def close(self):
+            pass
+
+    asr = FakeASR()
+    translator = FakeTranslator()
+    run_my_to_en(
+        FakeSource(),
+        asr,
+        translator,
+        FakeTTS(),
+        FakeSink(),
+        emit=lambda line: None,
+        silence_sec=5.0,
+    )
+    assert asr.finished is True
+    assert translator.calls == ["မင်္ဂလာပါ။"]
+
+
 def test_run_my_to_en_finalizes_utterance_at_audio_pause():
     class FakeSource:
         def frames(self):
@@ -1777,3 +1850,413 @@ def test_run_my_to_en_drops_silence_hallucination_after_speech():
     assert translator.calls == ["မင်္ဂလာပါ။"]
     my_lines = [line.split("MY: ", 1)[1] for line in emitted if "] MY: " in line]
     assert my_lines == ["မင်္ဂလာပါ။"]
+
+
+def test_run_my_to_en_gate_closed_drops_mic_audio():
+    class FakeSource:
+        def frames(self):
+            for _ in range(10):
+                yield b"\x00\x20" * 1600
+
+    class CountingASR:
+        def __init__(self):
+            self.feeds = 0
+
+        def start(self):
+            return self
+
+        def feed(self, samples):
+            self.feeds += 1
+            return "မင်္ဂလာပါ"
+
+        def finish_utterance(self):
+            return ""
+
+        def finish(self):
+            return ""
+
+    class FakeTranslator:
+        def __init__(self):
+            self.calls = []
+
+        def translate(self, text):
+            self.calls.append(text)
+            return "Hello."
+
+    import threading
+
+    asr = CountingASR()
+    translator = FakeTranslator()
+    emitted = []
+    gate = threading.Event()  # never pressed
+    run_my_to_en(
+        FakeSource(),
+        asr,
+        translator,
+        None,
+        None,
+        emit=emitted.append,
+        gate=gate,
+        pause_sec=0.2,
+        settle_sec=0.2,
+        silence_sec=0.5,
+    )
+    # Ambient mic audio never reaches the VAD/ASR while the gate is closed.
+    assert asr.feeds == 0
+    assert translator.calls == []
+    assert emitted == []
+
+
+class _RefiningASR:
+    """Returns a streaming partial while held, refined text on finalize."""
+
+    def __init__(self):
+        self.feeds = 0
+        self.finish_utterance_calls = 0
+        self.text = ""
+
+    def start(self):
+        return self
+
+    def feed(self, samples):
+        self.feeds += 1
+        self.text = "မင်္ဂလာ ပါ" if self.finish_utterance_calls <= 1 else ""
+        return self.text
+
+    def finish_utterance(self):
+        self.finish_utterance_calls += 1
+        self.text = ""
+        return "မင်္ဂလာ ပါ." if self.finish_utterance_calls >= 2 else ""
+
+    def finish(self):
+        return self.text
+
+
+class _RecordingTranslator:
+    def __init__(self):
+        self.calls = []
+
+    def translate(self, text):
+        self.calls.append(text)
+        return "Hello."
+
+
+def test_run_my_to_en_gate_release_finalizes_immediately():
+    # frame 0: closed (dropped); frames 1-2: held speech; frame 3: released.
+    sequence = iter([False, True, True, False, False, False])
+    gate = lambda: next(sequence, False)  # noqa: E731
+
+    class FakeSource:
+        def frames(self):
+            for _ in range(6):
+                yield b"\x00\x20" * 1600  # speech-like audio on every frame
+
+    asr = _RefiningASR()
+    translator = _RecordingTranslator()
+    emitted = []
+    run_my_to_en(
+        FakeSource(),
+        asr,
+        translator,
+        None,
+        None,
+        emit=emitted.append,
+        gate=gate,
+        pause_sec=5.0,
+        settle_sec=5.0,
+        silence_sec=5.0,
+    )
+    # Only the two held frames were fed; the release finalized at once even
+    # though no silence/pause was ever seen.
+    assert asr.feeds == 2
+    assert asr.finish_utterance_calls == 2  # reset on press + finalize on release
+    assert translator.calls == ["မင်္ဂလာ ပါ."]
+    assert [line.split("MY: ", 1)[1] for line in emitted if "] MY: " in line] == [
+        "မင်္ဂလာ ပါ."
+    ]
+    assert [line.split("EN: ", 1)[1] for line in emitted if "] EN: " in line] == [
+        "Hello."
+    ]
+
+
+def test_run_my_to_en_gate_holds_until_release_even_after_silence():
+    # closed, held speech x2, held silence x15 (> pause + settle), released.
+    sequence = iter([False, True, True] + [True] * 15 + [False, False])
+    gate = lambda: next(sequence, False)  # noqa: E731
+
+    class FakeSource:
+        def frames(self):
+            for index in range(20):
+                if index in (1, 2):
+                    yield b"\x00\x20" * 1600  # speech
+                else:
+                    yield b"\x00\x00" * 1600  # silence
+
+    asr = _RefiningASR()
+    translator = _RecordingTranslator()
+    emitted = []
+    run_my_to_en(
+        FakeSource(),
+        asr,
+        translator,
+        None,
+        None,
+        emit=emitted.append,
+        gate=gate,
+        pause_sec=0.2,
+        settle_sec=0.2,
+        silence_sec=0.5,
+    )
+    # A long pause while the button is still held must not finalize early;
+    # the utterance is confirmed only when the button is released.
+    assert asr.finish_utterance_calls == 2
+    assert translator.calls == ["မင်္ဂလာ ပါ."]
+    assert len([line for line in emitted if "] EN: " in line]) == 1
+
+
+def test_run_my_to_en_gate_release_without_voice_discards():
+    sequence = iter([False, True, True, True, False, False])
+    gate = lambda: next(sequence, False)  # noqa: E731
+
+    class FakeSource:
+        def frames(self):
+            for _ in range(6):
+                yield b"\x00\x00" * 1600  # pure silence
+
+    class HallucinatingASR:
+        def __init__(self):
+            self.feeds = 0
+            self.finish_utterance_calls = 0
+
+        def start(self):
+            return self
+
+        def feed(self, samples):
+            self.feeds += 1
+            return "အင်း" if self.finish_utterance_calls == 0 else ""
+
+        def finish_utterance(self):
+            self.finish_utterance_calls += 1
+            return ""
+
+        def finish(self):
+            return ""
+
+    asr = HallucinatingASR()
+    translator = _RecordingTranslator()
+    emitted = []
+    run_my_to_en(
+        FakeSource(),
+        asr,
+        translator,
+        None,
+        None,
+        emit=emitted.append,
+        gate=gate,
+        pause_sec=0.2,
+        settle_sec=0.2,
+        silence_sec=0.5,
+    )
+    # No voice heard: nothing is translated or spoken on release.
+    assert asr.feeds == 3
+    assert translator.calls == []
+    assert emitted == []
+
+
+# --- Nara SAR (ONNX CPU, Burmese + English) ---------------------------------
+
+
+def test_nara_sar_asr_streams_partial_decodes_and_resets():
+    from live_subtitle.nara_sar_asr import NaraSarASR
+
+    calls = []
+
+    def decoder(samples):
+        calls.append(samples.size)
+        if samples.size < 32000:
+            return "မင်္ဂလာ"
+        return "မင်္ဂလာ ပါ"
+
+    asr = NaraSarASR(decoder=decoder, decode_interval=1.0, min_audio_sec=0.25)
+    assert asr.settle_sec == 0.0
+    # Partial decodes are display-only: they are never emitted while speaking
+    # (a later decode can rewrite them, which duplicated audio/subtitles).
+    assert asr.emit_while_speaking is False
+    assert asr.finalize_on_pause is True
+    assert asr.pause_sec == 0.6
+    asr.start()
+    try:
+        # Below min_audio_sec: no decode yet.
+        assert asr.feed(np.zeros(3200, dtype=np.float32)) == ""
+        assert calls == []
+        # 1.0 s: first partial decode is queued to the background worker and
+        # feed() returns without waiting for it.
+        assert asr.feed(np.zeros(12800, dtype=np.float32)) == ""
+        assert asr.wait_until_decoded(2.0) == "မင်္ဂလာ"
+        assert asr.stable_text == ""
+        assert calls == [16000]
+        # 2.0 s: second partial decode.
+        assert asr.feed(np.zeros(16000, dtype=np.float32)) == "မင်္ဂလာ"
+        assert asr.wait_until_decoded(2.0) == "မင်္ဂလာ ပါ"
+        assert asr.stable_text == ""
+        assert calls == [16000, 32000]
+        # The whole buffer was already decoded: no extra decode needed.
+        assert asr.finish_utterance() == "မင်္ဂလာ ပါ"
+        assert calls == [16000, 32000]
+        assert asr.text == "" and asr.stable_text == ""
+        # Next utterance starts from an empty buffer and decodes again.
+        assert asr.feed(np.zeros(16000, dtype=np.float32)) == ""
+        assert asr.wait_until_decoded(2.0) == "မင်္ဂလာ"
+        assert calls == [16000, 32000, 16000]
+    finally:
+        asr.close()
+
+
+def test_nara_sar_asr_partial_decode_runs_in_background():
+    """A slow partial decode must not block feed()/the audio loop, and
+    finish_utterance() waits for it before decoding the full buffer."""
+    import threading
+    import time
+
+    from live_subtitle.nara_sar_asr import NaraSarASR
+
+    started = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    def decoder(samples):
+        calls.append(samples.size)
+        started.set()
+        release.wait(2.0)
+        return "မင်္ဂလာ" if samples.size < 32000 else "မင်္ဂလာ ပါ"
+
+    asr = NaraSarASR(decoder=decoder, decode_interval=1.0, min_audio_sec=0.25)
+    asr.start()
+    try:
+        before = time.perf_counter()
+        asr.feed(np.zeros(16000, dtype=np.float32))
+        assert time.perf_counter() - before < 0.2
+        assert started.wait(1.0)
+        # More audio arrives while the first decode is still running: feed
+        # still returns immediately and no second decode overlaps it.
+        before = time.perf_counter()
+        asr.feed(np.zeros(16000, dtype=np.float32))
+        assert time.perf_counter() - before < 0.2
+        assert calls == [16000]
+        release.set()
+        assert asr.finish_utterance() == "မင်္ဂလာ ပါ"
+        assert calls == [16000, 32000]
+    finally:
+        release.set()
+        asr.close()
+
+
+def test_nara_sar_asr_adaptive_interval_stretches_after_slow_decode():
+    from live_subtitle.nara_sar_asr import NaraSarASR
+
+    calls = []
+
+    def decoder(samples):
+        calls.append(samples.size)
+        return "မင်္ဂလာ"
+
+    asr = NaraSarASR(decoder=decoder, decode_interval=1.0, min_audio_sec=0.25)
+    asr.start()
+    try:
+        asr.feed(np.zeros(16000, dtype=np.float32))
+        assert asr.wait_until_decoded(2.0) == "မင်္ဂလာ"
+        assert calls == [16000]
+        # Pretend that decode took 0.5 s: the next partial waits 1.25 s.
+        asr._last_decode_sec = 0.5
+        asr.feed(np.zeros(16000, dtype=np.float32))
+        assert asr.wait_until_decoded(0.05) == "မင်္ဂလာ"
+        assert calls == [16000]
+        asr.feed(np.zeros(4000, dtype=np.float32))
+        assert asr.wait_until_decoded(2.0) == "မင်္ဂလာ"
+        assert calls == [16000, 36000]
+    finally:
+        asr.close()
+
+
+def test_nara_sar_asr_finish_utterance_decodes_pending_tail():
+    from live_subtitle.nara_sar_asr import NaraSarASR
+
+    def decoder(samples):
+        return "မင်္ဂလာ" if samples.size < 20000 else "မင်္ဂလာ ပါ"
+
+    asr = NaraSarASR(decoder=decoder, decode_interval=1.0, min_audio_sec=0.25)
+    asr.start()
+    try:
+        asr.feed(np.zeros(16000, dtype=np.float32))
+        assert asr.wait_until_decoded(2.0) == "မင်္ဂလာ"
+        # 0.25 s more: below the decode interval, so the text is not updated yet.
+        assert asr.feed(np.zeros(4000, dtype=np.float32)) == "မင်္ဂလာ"
+        assert asr.finish_utterance() == "မင်္ဂလာ ပါ"
+    finally:
+        asr.close()
+
+
+def test_nara_sar_helpers_normalize_chunk_and_trim():
+    from live_subtitle.nara_sar_asr import chunk_bounds, normalize, trim_trailing_silence
+
+    normalized = normalize(np.concatenate([np.ones(8000), -np.ones(8000)]).astype(np.float32))
+    assert abs(float(normalized.mean())) < 1e-5
+    assert abs(float(normalized.std()) - 1.0) < 1e-3
+    # 25 s of audio splits into <=10 s chunks that cover the whole buffer.
+    samples = np.zeros(25 * 16000, dtype=np.float32)
+    bounds = list(chunk_bounds(samples))
+    assert bounds[0][0] == 0 and bounds[-1][1] == samples.size
+    assert all(0 < end - start <= 160000 for start, end in bounds)
+    # Trailing silence is dropped, speech + a short pad is kept.
+    speech = np.full(16000, 0.1, dtype=np.float32)
+    padded = np.concatenate([speech, np.zeros(16000, dtype=np.float32)])
+    trimmed = trim_trailing_silence(padded)
+    assert trimmed.size < padded.size
+    assert 16000 <= trimmed.size <= 16000 + 3200
+    # Pure silence is returned unchanged (nothing to anchor on).
+    assert trim_trailing_silence(np.zeros(16000, dtype=np.float32)).size == 16000
+
+
+def test_make_my_asr_supports_nara_sar(monkeypatch):
+    from live_subtitle.my_asr import make_my_asr
+    from live_subtitle.nara_sar_asr import NaraSarASR
+
+    assert isinstance(make_my_asr("nara_sar"), NaraSarASR)
+    monkeypatch.setenv("MY_ASR", "nara-sar")
+    assert isinstance(make_my_asr(), NaraSarASR)
+
+
+def test_nara_sar_asr_decodes_real_model():
+    """Real weights (if downloaded) decode the Burmese example clip."""
+    from live_subtitle.nara_sar_asr import NaraSarASR, model_path
+
+    model_dir = model_path()
+    if not (model_dir / "onnx" / "acoustic.onnx").exists():
+        import pytest
+
+        pytest.skip("Nara SAR model files not downloaded")
+    clip = model_dir.parent / "myanmar-asr-freococo" / "example.mp3"
+    if not clip.exists():
+        import pytest
+
+        pytest.skip("example.mp3 clip not available")
+    import subprocess
+
+    raw = subprocess.run(
+        [
+            "ffmpeg", "-nostdin", "-loglevel", "error", "-i", str(clip),
+            "-f", "s16le", "-ar", "16000", "-ac", "1", "-",
+        ],
+        capture_output=True,
+        check=True,
+    ).stdout
+    samples = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
+    asr = NaraSarASR(decode_interval=0.0)
+    asr.start()
+    try:
+        asr.feed(samples)
+        final = asr.finish_utterance()
+    finally:
+        asr.close()
+    assert "ကောင်စီ" in final
+    assert "လေ" in final

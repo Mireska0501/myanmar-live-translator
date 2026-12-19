@@ -15,6 +15,7 @@ from .capture import (
     list_devices,
 )
 from .dedup import dedup_text
+from . import metrics
 from .translator import Translator, TranslatorError, warm_burmese
 from .tts import HowardSpeaker
 from .ui import SubtitleWindow, SubtitleWindowError
@@ -189,7 +190,9 @@ def _handle_chunk(
     target_code: str = "MY",
     speak_source: bool = False,
 ) -> str:
+    started = time.perf_counter()
     text = dedup_text(previous, transcriber.transcribe(chunk))
+    metrics.record_stage("asr", time.perf_counter() - started)
     if not text:
         return previous
     # ASR is loaded by transcribe() above; now it is safe to load TTS in parallel.
@@ -200,12 +203,15 @@ def _handle_chunk(
     translated = ""
     if translator is not None:
         try:
+            started = time.perf_counter()
             translated = translator.translate(text)
+            metrics.record_stage("translate", time.perf_counter() - started)
             if translated:
                 if str(target_code).upper() == "MY":
                     translated = warm_burmese(translated)
                 emit(f"[{stamp}] {target_code}: {translated}")
         except Exception as exc:
+            metrics.count_error("translate")
             emit(f"[{stamp}] translation error: {exc}")
     elif speak_source:
         # Same-language run: no translator, TTS speaks the transcript itself.

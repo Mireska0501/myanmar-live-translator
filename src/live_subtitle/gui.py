@@ -26,9 +26,10 @@ from .capture import (
     reload_devices,
 )
 from .cli import run as run_pipeline
+from . import metrics
 from .translator import Translator
 from .tts import HowardSpeaker, LocalSpeakerSink, local_output_device
-from .ui import SubtitleWindow, SubtitleWindowError
+from .ui import PTTOverlay, PTTOverlayError, SubtitleWindow, SubtitleWindowError
 from .vad import UtteranceChunker
 from .web import StreamHub, StreamTTSWorker, start_server
 
@@ -37,6 +38,22 @@ PROJECT_ROOT = Path(__file__).resolve().parents[3]
 CUSTOM_MODELS_PATH = PROJECT_ROOT / ".cache/custom_models.json"
 # Last "Audio output" checkbox + device selection, remembered across reloads.
 OUTPUT_SETTINGS_PATH = PROJECT_ROOT / ".cache/output_settings.json"
+UI_SETTINGS_PATH = PROJECT_ROOT / ".cache/ui_settings.json"
+# "Both Customize" (EN→MY + MY→EN at the same time) selections + routing.
+BOTH_MODELS_PATH = PROJECT_ROOT / ".cache/both_models.json"
+BOTH_ROUTING_PATH = PROJECT_ROOT / ".cache/both_routing.json"
+BOTH_DEFAULT_MODELS: dict[str, dict[str, str]] = {
+    "en2my": {"asr": "qwen3", "translator": "mytranslation", "tts": "nara"},
+    "my2en": {"asr": "frecoco", "translator": "myanmar", "tts": "kokoro"},
+}
+BOTH_DEFAULT_ROUTING: dict[str, str] = {
+    "mic": "default",
+    "speaker": "auto",
+    "virtual": "2",
+}
+# Both mode opens two floating subtitle windows: EN→MY at the default
+# position, MY→EN shifted up by this (dx, dy) so they do not overlap.
+BOTH_MY2EN_WINDOW_OFFSET = (0, 300)
 DEFAULT_AUDIO_MODES = ["stream"]
 UI_PORT = 7860
 STREAM_PORT = 8765
@@ -265,7 +282,7 @@ def merge_choices(
 AUDIO_OUTPUT_CHOICES: list[tuple[str, str]] = [
     ("Browser Stream (LAN page)", "stream"),
     ("Speakers / Device (Mac speaker, AirPods)", "speakers"),
-    ("🎙 Virtual mic (BlackHole) — TTS ကို sound device / mic အဖြစ် သုံး", "virtual"),
+    ("🎙 Virtual mic (BlackHole)", "virtual"),
 ]
 AUDIO_MODE_ORDER = ("stream", "speakers", "virtual")
 
@@ -381,14 +398,16 @@ ASR_MODEL_CHOICES: list[tuple[str, str]] = [
     ("Qwen3-ASR-0.6B — ဘာသာစကား ၃၀ (MLX)", "qwen3"),
     ("freococo/myanmar_asr — မြန်မာ (အမြန်, CPU)", "frecoco"),
     ("Raj-0.6B — မြန်မာ + English (streaming, MLX)", "raj"),
+    ("Nara SAR — မြန်မာ + English (ONNX CPU)", "nara_sar"),
 ]
 ASR_MODEL_IDS = frozenset(value for _, value in ASR_MODEL_CHOICES)
-MY_ASR_IDS = frozenset({"frecoco", "raj"})
+MY_ASR_IDS = frozenset({"frecoco", "raj", "nara_sar"})
 # Input languages each ASR model can handle.
 ASR_MODEL_LANGS: dict[str, frozenset[str]] = {
     "qwen3": frozenset(code for code, info in LANGUAGES.items() if info["qwen"]),
     "frecoco": frozenset({"my"}),
     "raj": frozenset({"my", "en"}),
+    "nara_sar": frozenset({"my", "en"}),
 }
 
 # Every translator model is listed; which ones are offered depends on the
@@ -414,6 +433,7 @@ _MODEL_SHORT_NAMES = {
     "qwen3": "Qwen3-ASR-0.6B",
     "frecoco": "freococo/myanmar_asr",
     "raj": "Raj-0.6B (streaming)",
+    "nara_sar": "Nara SAR (ONNX)",
     "voxnexus": "VoxNexus-MT-0.6B",
     "myanmar": "MyanmarTranslator-210M-Pro",
     "mytranslation": "MyTranslation-300M-Base",
@@ -590,6 +610,170 @@ def resolve_custom_models(models: dict[str, Any] | None) -> dict[str, str]:
         "translator": translator,
         "tts": tts,
     }
+
+
+BOTH_EN_ASR = frozenset({"qwen3"})
+BOTH_EN_TRANSLATORS = frozenset({"voxnexus", "myanmar", "mytranslation"})
+BOTH_EN_TTS = frozenset({"howard", "nara", "off"})
+BOTH_MY_ASR = frozenset({"frecoco", "raj", "nara_sar"})
+BOTH_MY_TRANSLATORS = frozenset({"voxnexus", "myanmar", "mytranslation"})
+BOTH_MY_TTS = frozenset({"kokoro", "nara", "off"})
+
+
+def resolve_both_models(models: dict[str, Any] | None = None) -> dict[str, dict[str, str]]:
+    """Normalize a "Both Customize" selection (two independent legs).
+
+    EN→MY currently supports Qwen3-ASR only (kept as a dropdown so more
+    models can be added later) → translator → Burmese voice; MY→EN is
+    freococo/Raj → translator → English voice.  Each direction gets its own
+    translator instance so neither leg waits on the other.
+    """
+    data = dict(models or {})
+    en_raw = data.get("en2my") if isinstance(data.get("en2my"), dict) else {}
+    my_raw = data.get("my2en") if isinstance(data.get("my2en"), dict) else {}
+    en_asr = str(en_raw.get("asr") or BOTH_DEFAULT_MODELS["en2my"]["asr"]).strip().lower()
+    if en_asr not in BOTH_EN_ASR:
+        en_asr = BOTH_DEFAULT_MODELS["en2my"]["asr"]
+    en_translator = str(
+        en_raw.get("translator") or BOTH_DEFAULT_MODELS["en2my"]["translator"]
+    ).strip().lower()
+    if en_translator not in BOTH_EN_TRANSLATORS:
+        en_translator = BOTH_DEFAULT_MODELS["en2my"]["translator"]
+    en_tts = str(en_raw.get("tts") or BOTH_DEFAULT_MODELS["en2my"]["tts"]).strip().lower()
+    if en_tts not in BOTH_EN_TTS:
+        en_tts = BOTH_DEFAULT_MODELS["en2my"]["tts"]
+    my_asr = str(my_raw.get("asr") or BOTH_DEFAULT_MODELS["my2en"]["asr"]).strip().lower()
+    if my_asr not in BOTH_MY_ASR:
+        my_asr = BOTH_DEFAULT_MODELS["my2en"]["asr"]
+    my_translator = str(
+        my_raw.get("translator") or BOTH_DEFAULT_MODELS["my2en"]["translator"]
+    ).strip().lower()
+    if my_translator not in BOTH_MY_TRANSLATORS:
+        my_translator = BOTH_DEFAULT_MODELS["my2en"]["translator"]
+    my_tts = str(my_raw.get("tts") or BOTH_DEFAULT_MODELS["my2en"]["tts"]).strip().lower()
+    if my_tts not in BOTH_MY_TTS:
+        my_tts = BOTH_DEFAULT_MODELS["my2en"]["tts"]
+    return {
+        "en2my": {"asr": en_asr, "translator": en_translator, "tts": en_tts},
+        "my2en": {"asr": my_asr, "translator": my_translator, "tts": my_tts},
+    }
+
+
+def both_model_choices() -> dict[str, list[tuple[str, str]]]:
+    """Dropdown choices for each Both-mode model picker."""
+    return {
+        "en_asr": [
+            (label, value)
+            for label, value in asr_choices_for("en")
+            if value in BOTH_EN_ASR
+        ],
+        "en_translator": [
+            (label, value)
+            for label, value in TRANSLATOR_MODEL_CHOICES
+            if value in BOTH_EN_TRANSLATORS
+        ],
+        "en_tts": [
+            (label, value)
+            for label, value in TTS_MODEL_CHOICES
+            if value in BOTH_EN_TTS
+        ],
+        "my_asr": asr_choices_for("my"),
+        "my_translator": [
+            (label, value)
+            for label, value in TRANSLATOR_MODEL_CHOICES
+            if value in BOTH_MY_TRANSLATORS
+        ],
+        "my_tts": [
+            (label, value)
+            for label, value in TTS_MODEL_CHOICES
+            if value in BOTH_MY_TTS
+        ],
+    }
+
+
+def both_note_markdown(models: dict[str, Any] | None = None) -> str:
+    """Live summary of the two parallel legs in Both mode."""
+    resolved = resolve_both_models(models)
+    en = resolved["en2my"]
+    my = resolved["my2en"]
+    en_name = lambda key: _MODEL_SHORT_NAMES.get(en[key], en[key])
+    my_name = lambda key: _MODEL_SHORT_NAMES.get(my[key], my[key])
+    return (
+        "**Both mode — ဦးတည်ချက် နှစ်ခု တပြိုင်တည်း (translator instance နှစ်ခု သီးခြား):**\n"
+        f"- **EN→MY**: `{en_name('asr')}` → `{en_name('translator')}` → `{en_name('tts')}` → Speakers / headphones\n"
+        f"- **MY→EN**: `{my_name('asr')}` → `{my_name('translator')}` → `{my_name('tts')}` → Virtual mic (BlackHole 16ch)\n"
+        "⚠️ AirPods / Headphone သုံးပါ — မြန်မာအသံ speakers ကနေ mic ထဲ ပြန်ဝင်ရင် echo ဖြစ်မယ်။"
+    )
+
+
+def load_both_models(path: Path | None = None) -> dict[str, dict[str, str]]:
+    """Last Both-mode model selection saved by the GUI (defaults when absent)."""
+    target = Path(path) if path is not None else BOTH_MODELS_PATH
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    return resolve_both_models(data)
+
+
+def save_both_models(
+    models: dict[str, Any] | None, path: Path | None = None
+) -> dict[str, dict[str, str]]:
+    """Persist the Both-mode model selection (best effort; never raises)."""
+    resolved = resolve_both_models(models)
+    target = Path(path) if path is not None else BOTH_MODELS_PATH
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(target.suffix + ".tmp")
+        tmp.write_text(
+            json.dumps(resolved, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        os.replace(tmp, target)
+    except OSError:
+        pass
+    return resolved
+
+
+def load_both_routing(path: Path | None = None) -> dict[str, str]:
+    """Last Both-mode mic/speaker/virtual device selection."""
+    target = Path(path) if path is not None else BOTH_ROUTING_PATH
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    result = dict(BOTH_DEFAULT_ROUTING)
+    for key in ("mic", "speaker", "virtual"):
+        value = data.get(key)
+        if value not in (None, ""):
+            result[key] = str(value)
+    return result
+
+
+def save_both_routing(
+    settings: dict[str, Any] | None, path: Path | None = None
+) -> dict[str, str]:
+    """Persist the Both-mode device routing (best effort; never raises)."""
+    data = dict(settings or {})
+    result = dict(BOTH_DEFAULT_ROUTING)
+    for key in ("mic", "speaker", "virtual"):
+        value = data.get(key)
+        if value not in (None, ""):
+            result[key] = str(value)
+    target = Path(path) if path is not None else BOTH_ROUTING_PATH
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(target.suffix + ".tmp")
+        tmp.write_text(
+            json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        os.replace(tmp, target)
+    except OSError:
+        pass
+    return result
 
 
 def custom_selection(
@@ -779,6 +963,37 @@ def save_output_settings(
     return resolved
 
 
+def load_ui_settings(path: Path | None = None) -> dict[str, Any]:
+    """UI options that persist across restarts (currently the PTT overlay)."""
+    target = Path(path) if path is not None else UI_SETTINGS_PATH
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    return {"ptt": bool(data.get("ptt", False))}
+
+
+def save_ui_settings(
+    settings: dict[str, Any] | None, path: Path | None = None
+) -> dict[str, Any]:
+    """Persist UI options (best effort; never raises)."""
+    data = dict(settings or {})
+    resolved = {"ptt": bool(data.get("ptt", False))}
+    target = Path(path) if path is not None else UI_SETTINGS_PATH
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(target.suffix + ".tmp")
+        tmp.write_text(
+            json.dumps(resolved, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        os.replace(tmp, target)
+    except OSError:
+        pass
+    return resolved
+
+
 def start_keep_awake() -> Any | None:
     """Keep the Mac from idle-sleeping while a session runs.
 
@@ -825,6 +1040,21 @@ class Session:
         self.source_lang = "en"
         self.target_lang = "my"
         self.box_langs: tuple[str | None, str | None] = ("en", "my")
+        # Both mode: two independent pipelines share one Session/stop_event.
+        self._both = False
+        self._leg_status: dict[str, str] = {}
+        self._tls = threading.local()
+        # Both mode boxes (two pairs): EN→MY = what the other person said
+        # (English source → Burmese translation); MY→EN = what I said
+        # (Burmese source → English translation).
+        self.both_en_src = ""
+        self.both_my_out = ""
+        self.both_my_src = ""
+        self.both_en_out = ""
+        # Push-to-talk: MY→EN only listens while the overlay button is held.
+        self._ptt_gate = threading.Event()
+        self._ptt_overlay: Any | None = None
+        self._ptt_enabled = False
 
     def running(self) -> bool:
         return self.thread is not None and self.thread.is_alive()
@@ -846,15 +1076,67 @@ class Session:
                 "bottom_label": language_label(self.box_langs[1])
                 if self.box_langs[1]
                 else "—",
+                "both_en_src": self.both_en_src,
+                "both_my_out": self.both_my_out,
+                "both_my_src": self.both_my_src,
+                "both_en_out": self.both_en_out,
             }
 
+    def _leg_emit(self, leg: str | None) -> Any:
+        """Wrap add_line so worker threads keep the Both-mode leg tag."""
+        if not leg:
+            return self.add_line
+
+        def emit(line: str) -> None:
+            previous = getattr(self._tls, "leg", None)
+            self._tls.leg = leg
+            try:
+                self.add_line(line)
+            finally:
+                self._tls.leg = previous
+
+        return emit
+
     def set_status(self, status: str) -> None:
+        leg = getattr(self._tls, "leg", None) if self._both else None
+        self.set_leg_status(leg, status)
+
+    def set_leg_status(self, leg: str | None, status: str) -> None:
+        """Set a leg's status (thread-safe; callable from the overlay thread)."""
         with self.lock:
+            if leg and self._both:
+                self._leg_status[leg] = status
+                parts: list[str] = []
+                for key, label in (("en2my", "EN→MY"), ("my2en", "MY→EN")):
+                    if key in self._leg_status:
+                        parts.append(f"{label}: {self._leg_status[key]}")
+                self.status = " · ".join(parts) if parts else status
+                return
             self.status = status
 
+    def _ptt_press(self, leg: str | None, label: str) -> None:
+        self._ptt_gate.set()
+        self.set_leg_status(leg, f"● ဖမ်းနေတယ် — {label}")
+
+    def _ptt_release(self, leg: str | None, label: str) -> None:
+        self._ptt_gate.clear()
+        waiting = f"🎤 PTT — ဖိထားပြီး ပြောပါ · {label}"
+        if not self.running():
+            return
+        self.set_leg_status(leg, f"⏳ ဘာသာပြန်နေတယ် — {label}")
+
+        def back_to_wait() -> None:
+            if self.running() and not self._ptt_gate.is_set():
+                self.set_leg_status(leg, waiting)
+
+        timer = threading.Timer(3.0, back_to_wait)
+        timer.daemon = True
+        timer.start()
+
     def add_line(self, line: str) -> None:
+        leg = getattr(self._tls, "leg", None) if self._both else None
         with self.lock:
-            self.lines.append(line)
+            self.lines.append(f"[{leg}] {line}" if leg else line)
             if self.custom:
                 match = LINE_PATTERN.match(line)
                 if not match:
@@ -866,6 +1148,26 @@ class Session:
                     self.english = text
                 elif code == bottom:
                     self.burmese = text
+                return
+            if self.direction == "both":
+                # Keep both legacy boxes live, and fill the per-direction
+                # pairs: EN→MY (other person) and MY→EN (me).
+                english_match = EN_PATTERN.match(line)
+                if english_match:
+                    text = english_match.group(1)
+                    self.english = text
+                    if leg == "my2en":
+                        self.both_en_out = text
+                    else:
+                        self.both_en_src = text
+                burmese_match = MY_PATTERN.match(line)
+                if burmese_match:
+                    text = burmese_match.group(1)
+                    self.burmese = text
+                    if leg == "my2en":
+                        self.both_my_src = text
+                    else:
+                        self.both_my_out = text
                 return
             english = EN_PATTERN.match(line)
             if english:
@@ -884,7 +1186,18 @@ class Session:
 
     def set_partial(self, text: str) -> None:
         """Live (not yet finalized) transcript while the user speaks."""
+        leg = getattr(self._tls, "leg", None) if self._both else None
         with self.lock:
+            if self.direction == "both":
+                # EN→MY hears English, MY→EN hears Burmese: keep each leg's
+                # partial in its own box so they do not overwrite each other.
+                if leg == "en2my":
+                    self.english = text
+                    self.both_en_src = text
+                elif leg == "my2en":
+                    self.burmese = text
+                    self.both_my_src = text
+                return
             if not self.custom:
                 self.burmese = text
                 return
@@ -907,6 +1220,7 @@ class Session:
         translate: bool = True,
         models: dict[str, Any] | None = None,
         virtual_device: int | None = None,
+        ptt: bool = False,
     ) -> bool:
         if self.running():
             return False
@@ -923,6 +1237,9 @@ class Session:
             translate = models["translator"] != "off"
             english_only = not translate
         effective = effective_direction(direction, models.get("asr"))
+        use_ptt = bool(ptt) and source_kind == "mic" and effective == "my2en"
+        self._ptt_enabled = use_ptt
+        self._ptt_gate.clear()
         if custom:
             source_lang, target_lang = models["source"], models["target"]
             box_langs: tuple[str | None, str | None] = custom_box_codes(
@@ -944,6 +1261,7 @@ class Session:
             self.target_lang = target_lang
             self.box_langs = box_langs
         self.set_status("စတင်နေတယ် …")
+        metrics.reset()
         self.thread = threading.Thread(
             target=self._run,
             args=(
@@ -958,12 +1276,164 @@ class Session:
                 translate,
                 models or None,
                 virtual_device,
+                None,  # window_offset (Both mode passes it directly)
+                use_ptt,
             ),
             daemon=True,
             name="live-subtitle-session",
         )
         self.thread.start()
         return True
+
+    def start_both(
+        self,
+        models: dict[str, Any] | None = None,
+        mic_device: int | None = None,
+        speaker_device: int | None = None,
+        virtual_device: int | None = None,
+        show_window: bool = True,
+        speed: float = 1.25,
+        ptt: bool = False,
+    ) -> bool:
+        """Run EN→MY and MY→EN at the same time in one Session.
+
+        Each leg owns its translator/TTS instances, queues and input device;
+        both share only the stop event and the displayed history.  With
+        ``ptt=True`` the MY→EN mic is gated by the hold-to-talk overlay.
+        """
+        if self.running():
+            return False
+        self.stop_event.clear()
+        self._ptt_enabled = bool(ptt)
+        self._ptt_gate.clear()
+        resolved = resolve_both_models(models)
+        with self.lock:
+            self.english = ""
+            self.burmese = ""
+            self.lines.clear()
+            self.web_url = ""
+            self.error = ""
+            self.direction = "both"
+            self.custom = False
+            self.source_lang = "en"
+            self.target_lang = "my"
+            self.box_langs = ("en", "my")
+            self._leg_status = {}
+            self.both_en_src = ""
+            self.both_my_out = ""
+            self.both_my_src = ""
+            self.both_en_out = ""
+        self._both = True
+        self.set_status("စတင်နေတယ် …")
+        metrics.reset()
+        self.thread = threading.Thread(
+            target=self._run_both,
+            args=(
+                resolved,
+                mic_device,
+                speaker_device,
+                virtual_device,
+                show_window,
+                speed,
+                bool(ptt),
+            ),
+            daemon=True,
+            name="live-subtitle-both",
+        )
+        self.thread.start()
+        return True
+
+    def _run_both(
+        self,
+        models: dict[str, dict[str, str]],
+        mic_device: int | None,
+        speaker_device: int | None,
+        virtual_device: int | None,
+        show_window: bool,
+        speed: float,
+        ptt: bool = False,
+    ) -> None:
+        errors: list[str] = []
+        system_input = find_system_audio_input()
+        if system_input is None:
+            self._both = False
+            self.error = "BlackHole 2ch input မတွေ့ပါ — BlackHole 2ch install လုပ်ပါ"
+            self.set_status(f"error: {self.error}")
+            return
+        if virtual_device is None:
+            virtual_device = find_virtual_output(exclude=system_input)
+        if virtual_device is None or virtual_device == system_input:
+            self._both = False
+            self.error = (
+                "Both mode အတွက် BlackHole 16ch (သို့) system input မဟုတ်တဲ့ "
+                "virtual mic device တစ်ခု လိုတယ် — `brew install --cask blackhole-16ch`"
+            )
+            self.set_status(f"error: {self.error}")
+            return
+        if speaker_device is None:
+            speaker_device = local_output_device()
+
+        def run_en() -> None:
+            self._tls.leg = "en2my"
+            try:
+                self._run(
+                    "blackhole",
+                    None,
+                    ["speakers"],
+                    speaker_device,
+                    False,
+                    show_window,
+                    speed,
+                    direction="en2my",
+                    translate=True,
+                    models=models["en2my"],
+                    virtual_device=None,
+                )
+            except Exception as exc:  # defensive: _run already catches
+                errors.append(f"EN→MY: {exc}")
+                with self.lock:
+                    self.error = errors[-1]
+                self.set_status(f"error: {exc}")
+            finally:
+                self._tls.leg = None
+
+        def run_my() -> None:
+            self._tls.leg = "my2en"
+            try:
+                self._run_my2en(
+                    "mic",
+                    mic_device,
+                    ["virtual"],
+                    None,
+                    show_window,
+                    speed,
+                    True,
+                    models=models["my2en"],
+                    virtual_device=virtual_device,
+                    window_offset=BOTH_MY2EN_WINDOW_OFFSET,
+                    ptt=ptt,
+                )
+            except Exception as exc:  # defensive: _run_my2en already catches
+                errors.append(f"MY→EN: {exc}")
+                with self.lock:
+                    self.error = errors[-1]
+                self.set_status(f"error: {exc}")
+            finally:
+                self._tls.leg = None
+
+        t_en = threading.Thread(target=run_en, daemon=True, name="both-en2my")
+        t_my = threading.Thread(target=run_my, daemon=True, name="both-my2en")
+        t_en.start()
+        t_my.start()
+        t_en.join()
+        t_my.join()
+        self._both = False
+        if self.stop_event.is_set():
+            self.set_status("ရပ်ထားတယ်")
+        elif errors:
+            self.set_status(f"error: {' | '.join(errors)}")
+        elif not self.error:
+            self.set_status("ပြီးသွားပြီ")
 
     def stop(self) -> None:
         self.stop_event.set()
@@ -983,9 +1453,12 @@ class Session:
         translate: bool = True,
         models: dict[str, Any] | None = None,
         virtual_device: int | None = None,
+        window_offset: tuple[int, int] | None = None,
+        ptt: bool = False,
     ) -> None:
         modes = normalize_audio_modes(audio_modes)
         models = dict(models or {})
+        leg = getattr(self._tls, "leg", None) if self._both else None
         custom = direction == "custom"
         if custom:
             models = resolve_custom_models(models)
@@ -1002,6 +1475,7 @@ class Session:
                 translate,
                 models=models,
                 virtual_device=virtual_device,
+                ptt=ptt,
             )
             return
         if custom:
@@ -1106,7 +1580,7 @@ class Session:
                 transcriber.load()
             if show_window:
                 try:
-                    window = SubtitleWindow()
+                    window = SubtitleWindow(offset=window_offset)
                     window.start()
                 except SubtitleWindowError:
                     window = None
@@ -1175,7 +1649,10 @@ class Session:
                 source,
                 chunker,
                 transcriber,
-                emit=self.add_line,
+                emit=self._leg_emit(leg),
+                on_level=lambda level: metrics.set_audio_level(
+                    level, chunker.detector.noise
+                ),
                 translator=translator,
                 window=window,
                 stream_worker=tts_worker,
@@ -1224,6 +1701,8 @@ class Session:
         translate: bool,
         models: dict[str, Any] | None = None,
         virtual_device: int | None = None,
+        window_offset: tuple[int, int] | None = None,
+        ptt: bool = False,
     ) -> None:
         """Myanmar speech (mic or system audio) -> ASR (MY) -> translator -> Kokoro -> checked outputs."""
         from .kokoro import KokoroSpeaker
@@ -1233,6 +1712,7 @@ class Session:
 
         modes = normalize_audio_modes(audio_modes)
         models = dict(models or {})
+        leg = getattr(self._tls, "leg", None) if self._both else None
         custom = bool(models.get("source") and models.get("target"))
         if custom:
             source_lang = str(models["source"])
@@ -1370,17 +1850,37 @@ class Session:
             if show_window:
                 try:
                     window = SubtitleWindow(
-                        primary="en" if (translate and target_lang == "en") else "my"
+                        primary="en" if (translate and target_lang == "en") else "my",
+                        offset=window_offset,
                     )
                     window.start()
                 except SubtitleWindowError:
                     window = None
+            suffix = f" · 🔊 {' + '.join(audio_labels)}" if audio_labels else ""
+            arrow = (
+                f" → {language_label(target_lang)}" if translate and not speak_source else ""
+            )
+            ptt_label = f"{source_label}{arrow}"
+            overlay: Any | None = None
+            ptt_active = False
+            if ptt and source_kind == "mic":
+                try:
+                    overlay = PTTOverlay(
+                        on_press=lambda: self._ptt_press(leg, ptt_label),
+                        on_release=lambda: self._ptt_release(leg, ptt_label),
+                    )
+                    overlay.start()
+                    self._ptt_overlay = overlay
+                    self._ptt_gate.clear()
+                    ptt_active = True
+                except PTTOverlayError:
+                    overlay = None
+                    self._ptt_overlay = None
             if not self.stop_event.is_set():
-                suffix = f" · 🔊 {' + '.join(audio_labels)}" if audio_labels else ""
-                arrow = (
-                    f" → {language_label(target_lang)}" if translate and not speak_source else ""
-                )
-                self.set_status(f"နားထောင်နေတယ် — {source_label}{arrow}{suffix}")
+                if ptt_active:
+                    self.set_status(f"🎤 PTT — ဖိထားပြီး ပြောပါ · {ptt_label}{suffix}")
+                else:
+                    self.set_status(f"နားထောင်နေတယ် — {source_label}{arrow}{suffix}")
 
             def on_partial(text: str) -> None:
                 self.set_partial(text)
@@ -1396,7 +1896,7 @@ class Session:
                 translator,
                 tts,
                 sink,
-                emit=self.add_line,
+                emit=self._leg_emit(leg),
                 should_stop=self.stop_event.is_set,
                 on_partial=on_partial,
                 window=window,
@@ -1405,12 +1905,20 @@ class Session:
                 source_code=source_code,
                 target_code=target_code,
                 speak_source=speak_source,
+                gate=self._ptt_gate if ptt_active else None,
             )
         except Exception as exc:  # surfaced in the UI status box
             with self.lock:
                 self.error = str(exc)
             self.set_status(f"error: {exc}")
         finally:
+            self._ptt_gate.clear()
+            if self._ptt_overlay is not None:
+                try:
+                    self._ptt_overlay.close()
+                except Exception:
+                    pass
+                self._ptt_overlay = None
             if asr is not None:
                 asr.close()
             if translator is not None:
@@ -1456,14 +1964,25 @@ MODE_NOTES = {
         "2. **OmeTV / OBS ရဲ့ virtual mic အဖြစ် သုံးရန်**: Audio output မှာ **🎙 Virtual mic (BlackHole)** ကို အမှန်ခြစ်ပြီး Virtual mic device = **BlackHole 16ch** (သို့ BlackHole 2ch) ရွေးပါ။ Speakers နဲ့ Virtual mic ကို တစ်ခါတည်း နှစ်ခုလုံး ခြစ်ထားလည်း ရတယ်။ OmeTV/OBS ရဲ့ Microphone ကို အဲဒီ device ရွေးပါ။\n"
         "3. **Browser Stream (LAN page)**: English အသံ + စာသားကို ဖုန်း/တခြားစက်ရဲ့ browser မှာ နားထောင်နိုင်တယ် (အောက်က link)။\n"
         "4. System audio source အတွက် Multi-Output ထဲမှာ **BlackHole 2ch** ကိုပဲ ခြစ်ပါ (BlackHole 16ch မခြစ်ပါနဲ့); Output ကို BlackHole ရွေးရင် input (2ch) နဲ့ မတူတဲ့ device (16ch) ဖြစ်ရမယ်။\n"
-        "5. **မြန်မာစာသားပဲ ပြ** ခြစ်ရင် English မပြန်ဘူး၊ မပြောဘူး (transcript ပဲ)။ Models: ASR (MY) freococo/myanmar_asr (default; `MY_ASR=raj` → Raj MLX) → VoxNexus-MT (my→en) → Kokoro am_liam။"
+        "5. **မြန်မာစာသားပဲ ပြ** ခြစ်ရင် English မပြန်ဘူး၊ မပြောဘူး (transcript ပဲ)။ Models: ASR (MY) freococo/myanmar_asr (default; `MY_ASR=raj` → Raj MLX, `MY_ASR=nara_sar` → Nara SAR ONNX) → VoxNexus-MT (my→en) → Kokoro am_liam။\n"
+        "6. **🎤 Push-to-talk overlay** — Options က checkbox ဖွင့်ထားရင် ညာဘက်အပေါ်ထောင့်မှာ hold-to-talk ခလုတ်လေး ပေါ်လာမယ်: ဖိထားစဉ် mic ကိုပဲ နားထောင်ပြီး လွှတ်လိုက်တာနဲ့ ချက်ချင်း English ပြန်ပို့မယ် — အပြင်သံ/တခြားလူစကား လုံးဝ မဝင်တော့ဘူး။"
+    ),
+    "both": (
+        "### 🔀 Both Customize — EN→MY + MY→EN တပြိုင်တည်း\n"
+        "နှစ်ဖက်လုံးကို စက်တစ်လုံးတည်းမှာ တပြိုင်တည်း run မယ် (translator/TTS instance နှစ်ခု သီးခြား၊ တစ်ဖက်ကို တစ်ဖက် စောင့်မနေရ)။\n"
+        "- **EN→MY**: System audio (**BlackHole 2ch** — Multi-Output Device ကနေ ယူ) → `Qwen3-ASR` → Translator → TTS → **Speaker / Output device** (AirPods/Headphones ရွေးပါ)။\n"
+        "- **MY→EN**: **Microphone** (ရွေးထားတဲ့ mic) → ASR → Translator → TTS → **Virtual mic** (BlackHole 16ch — OmeTV/Meet/Facebook ရဲ့ Microphone ကို ဒီ device ရွေးပါ)။\n\n"
+        "⚠️ **နားကြပ်သုံးပါ (AirPods)** — EN→MY မြန်မာအသံကို speaker ကနေ ထုတ်ပြီး mic ထဲ ပြန်ဝင်ရင် echo ဖြစ်မယ်။ "
+        "AirPods (သို့) headphone ကို Speaker device မှာ ရွေးပါ။ BlackHole 2ch (system input) နဲ့ BlackHole 16ch (virtual mic) က မတူတဲ့ device ဖြစ်ရမယ်။ "
+        "ရွေးထားတဲ့ model နဲ့ device တွေကို `.cache/both_models.json` / `.cache/both_routing.json` မှာ သိမ်းထားမယ်။\n"
+        "**🎤 Push-to-talk overlay** (Options က checkbox) ဖွင့်ထားရင် ညာဘက်အပေါ်ထောင့်မှာ ခလုတ်လေး ပေါ်လာမယ် — ဖိထားစဉ်ပဲ mic ကို နားထောင်ပြီး လွှတ်လိုက်တာနဲ့ ချက်ချင်း English ပြန်ပို့မယ် (အပြင်သံတွေ မဝင်တော့ဘူး)။"
     ),
     "custom": (
         "### 🧩 Customize Models\n"
         "**Input language** (အသံ/မူရင်း) နဲ့ **Output language** (ထွက်လာမယ့် စာသား/အသံ) ကို အရင်ရွေးပါ — "
         "ပြီးရင် အဲ့ဒီဘာသာစကားတွေကို လုပ်နိုင်တဲ့ ASR · Translator · TTS တွေကို ရွေးပါ။ "
         "**ဘာသာစကားတူရွေးရင်** (ဥပမာ English → English / မြန်မာ → မြန်မာ) Translator မလိုဘဲ TTS က မူရင်းစာသားကို ဖတ်မယ်။ "
-        "ASR = Input language ကို လုပ်နိုင်တာ (Qwen3 = ဘာသာစကား ၃၀ · freococo = မြန်မာ · Raj = မြန်မာ + English); "
+        "ASR = Input language ကို လုပ်နိုင်တာ (Qwen3 = ဘာသာစကား ၃၀ · freococo = မြန်မာ · Raj = မြန်မာ + English · Nara SAR = မြန်မာ + English, ONNX CPU); "
         "Translator = Input → Output pair ကို လုပ်နိုင်တာ (VoxNexus = ဘာသာစကား ၃၃ မျိုး · MyanmarTranslator = EN ↔ MY သာ · MyTranslation-300M = EN ↔ MY သာ, MPS); "
         "TTS — Howard = မြန်မာအသံ, Kokoro am_liam = English အသံ, Nara Mini v1 shoon = မြန်မာ + English အသံ (local ONNX, CPU) (ဘာသာစကားနဲ့ မကိုက်ရင် သတိပေးချက် ပြမယ်)။ "
         "Translator = Off ရွေးရင် ဘာသာမပြန်ဘဲ စာသားပဲ ပြမယ် (အသံမထုတ်)။"
@@ -1484,6 +2003,7 @@ SETUP_GUIDE = """
 4. Terminal (ဒါမှမဟုတ် ဒီ app ကို run နေတဲ့ app) ကို **Microphone permission** ပေးပါ။
 5. Chrome (သို့) စက်ထဲက မည်သည့် player မဆို English video/audio ဖွင့်ပြီး **Start** နှိပ်ပါ — မြန်မာစာသားက floating window နဲ့ ဒီ page မှာ ပေါ်လာမယ်။
 6. **Audio output (checkbox — လိုချင်သလောက် ရွေး)** — EN→MY / Customize / MY→EN အားလုံးမှာ **Browser Stream**, **Speakers / Device**, **🎙 Virtual mic (BlackHole)** ကို လိုချင်တာ အားလုံး အမှန်ခြစ်နိုင်တယ် (ဘာမှ မခြစ်ရင် စာသားပဲ၊ အသံမထုတ်)။ Virtual mic ခြစ်ရင် BlackHole device ရွေးလို့ရတယ် (TTS အသံကို OmeTV/OBS/Zoom စတဲ့ app ရဲ့ mic အဖြစ် သုံး)။ System audio source အတွက် input (BlackHole 2ch) နဲ့ output က မတူတဲ့ device ဖြစ်ရမယ် — **BlackHole 16ch** ထပ်တင်ပါ (`brew install --cask blackhole-16ch`)။ ရွေးထားတဲ့ checkbox နဲ့ device တွေကို `.cache/output_settings.json` မှာ သိမ်းထားလို့ page ပြန် reload / app ပြန် restart လုပ်လည်း အတိုင်း ပြန်ပေါ်တယ်။
+7. **🎤 Push-to-talk overlay** (Options checkbox, `.cache/ui_settings.json` မှာ သိမ်း) — ဖွင့်ထားရင် session စတဲ့အခါ ညာဘက်အပေါ်ထောင့်မှာ hold-to-talk ခလုတ်လေး ပေါ်လာမယ်။ MY→EN leg က ခလုတ်ကို ဖိထားစဉ်ပဲ mic နားထောင်ပြီး လွှတ်လိုက်တာနဲ့ ချက်ချင်း အတည်ယူ (translate + TTS) မယ် — အပြင်သံ မဝင်။
 """
 
 
@@ -1513,6 +2033,14 @@ def build_ui() -> Any:
         saved_output["virtual_device"],
         initial_virtual_choices[0][1] if initial_virtual_choices else None,
     )
+    saved_both = load_both_models()
+    saved_both_routing = load_both_routing()
+    saved_ui = load_ui_settings()
+    both_choices = both_model_choices()
+    initial_mic_choices = input_devices()
+    _, initial_mic = merge_choices(
+        initial_mic_choices, saved_both_routing["mic"], "default"
+    )
 
     def refresh() -> tuple[Any, ...]:
         state = session.snapshot()
@@ -1533,6 +2061,26 @@ def build_ui() -> Any:
             button,
             f"**{state['top_label']}**",
             f"**{state['bottom_label']}**",
+            state["both_en_src"],
+            state["both_my_out"],
+            state["both_my_src"],
+            state["both_en_out"],
+            metrics.format_text(),
+            metrics.format_advanced_text(),
+        )
+
+    def on_advanced_toggle(enabled: Any) -> Any:
+        return gr.update(visible=bool(enabled), value=metrics.format_advanced_text())
+
+    def on_help_toggle(opened: Any) -> tuple[Any, Any, Any]:
+        """Show/hide the usage instructions (hidden by default)."""
+        show = not bool(opened)
+        return (
+            show,
+            gr.update(visible=show),
+            gr.update(
+                value="✖ အသုံးပြုနည်း ပိတ်ရန်" if show else "📖 အသုံးပြုနည်း / Help ပြရန်"
+            ),
         )
 
     def _selection_updates(
@@ -1604,9 +2152,54 @@ def build_ui() -> Any:
         tts_choice: Any = None,
         source_choice: Any = None,
         target_choice: Any = None,
+        both_en_translator: Any = None,
+        both_en_tts: Any = None,
+        both_my_asr: Any = None,
+        both_my_translator: Any = None,
+        both_my_tts: Any = None,
+        both_en_asr: Any = None,
+        ptt: bool = False,
     ) -> tuple[Any, ...]:
         if session.running():
             session.stop()
+            return refresh()
+        save_ui_settings({"ptt": bool(ptt)})
+        if direction == "both":
+            # Both mode: EN→MY always plays to the speaker/headphone device,
+            # MY→EN always feeds the virtual mic (BlackHole 16ch); the audio
+            # output checkboxes and source radio are hidden in this mode.
+            models = save_both_models(
+                {
+                    "en2my": {
+                        "asr": both_en_asr,
+                        "translator": both_en_translator,
+                        "tts": both_en_tts,
+                    },
+                    "my2en": {
+                        "asr": both_my_asr,
+                        "translator": both_my_translator,
+                        "tts": both_my_tts,
+                    },
+                }
+            )
+            save_both_routing(
+                {
+                    "mic": mic_choice,
+                    "speaker": speaker_choice,
+                    "virtual": virtual_choice,
+                }
+            )
+            auto_speaker, speaker_index = parse_speaker_choice(speaker_choice)
+            both_speaker = local_output_device() if auto_speaker else speaker_index
+            session.start_both(
+                models=models,
+                mic_device=parse_mic_choice(mic_choice),
+                speaker_device=both_speaker,
+                virtual_device=parse_device_choice(virtual_choice),
+                show_window=bool(show_window),
+                speed=float(speed),
+                ptt=bool(ptt),
+            )
             return refresh()
         modes = normalize_audio_modes(audio_modes)
         save_output_settings(
@@ -1646,6 +2239,7 @@ def build_ui() -> Any:
                 translate=True,
                 models=models,
                 virtual_device=virtual_device,
+                ptt=bool(ptt),
             )
             return refresh()
         if effective_direction(direction, asr_choice) == "my2en":
@@ -1660,6 +2254,7 @@ def build_ui() -> Any:
                 direction="my2en",
                 translate=not bool(translate_off),
                 virtual_device=virtual_device,
+                ptt=bool(ptt),
             )
             return refresh()
         session.start(
@@ -1679,7 +2274,7 @@ def build_ui() -> Any:
         return not session.running()
 
     def speaker_exclude(direction: str, source_kind: str) -> int | None:
-        if source_kind != "mic":
+        if direction == "both" or source_kind != "mic":
             return find_system_audio_input()
         return None
 
@@ -1696,10 +2291,12 @@ def build_ui() -> Any:
         current_virtual: Any = None,
     ) -> tuple[Any, ...]:
         custom = direction == "custom"
+        both = direction == "both"
         effective = effective_direction(direction, asr_choice)
         modes = normalize_audio_modes(audio_modes)
-        show_speaker = "speakers" in modes
-        show_virtual = "virtual" in modes
+        show_mic = both or source_kind == "mic"
+        show_speaker = both or "speakers" in modes
+        show_virtual = both or "virtual" in modes
         choices, value = _merge_speaker(
             effective, current_speaker, refresh=can_refresh()
         )
@@ -1707,9 +2304,24 @@ def build_ui() -> Any:
             effective,
             current_virtual,
             refresh=can_refresh(),
-            exclude=speaker_exclude(effective, source_kind),
+            exclude=speaker_exclude("both" if both else effective, source_kind),
             virtual_only=True,
         )
+        if both:
+            routing = load_both_routing()
+            mic_choices, mic_value = merge_choices(
+                input_devices(refresh=can_refresh()), routing["mic"], "default"
+            )
+            mic_update = gr.update(
+                visible=True, choices=mic_choices, value=mic_value
+            )
+            resolved_both = load_both_models()
+            asr_update = translator_update = tts_update = gr.update()
+            note = ""
+            both_note_update = gr.update(value=both_note_markdown(resolved_both))
+        else:
+            mic_update = gr.update(visible=show_mic)
+            both_note_update = gr.update()
         if custom:
             resolved = resolve_custom_models(
                 {
@@ -1748,7 +2360,7 @@ def build_ui() -> Any:
                 resolved["translator"],
                 resolved["tts"],
             )
-        else:
+        elif not both:
             asr_update = translator_update = tts_update = gr.update()
             note = ""
         return (
@@ -1756,7 +2368,7 @@ def build_ui() -> Any:
             gr.update(
                 label=TRANSLATE_OFF_LABELS.get(direction, TRANSLATE_OFF_LABELS["en2my"]),
                 value=False,
-                visible=not custom,
+                visible=not custom and not both,
             ),
             gr.update(visible=show_speaker, choices=choices, value=value),
             gr.update(visible=show_speaker),
@@ -1767,6 +2379,14 @@ def build_ui() -> Any:
             translator_update,
             tts_update,
             gr.update(value=note) if custom else gr.update(),
+            gr.update(visible=both),
+            both_note_update,
+            gr.update(visible=not both),
+            gr.update(visible=not both),
+            mic_update,
+            gr.update(visible=show_mic),
+            gr.update(visible=not both),
+            gr.update(visible=both),
         )
 
     def on_language_change(
@@ -1903,11 +2523,11 @@ def build_ui() -> Any:
             mic_update = gr.update(visible=True, choices=choices, value=value)
             mic_refresh = gr.update(visible=True)
         else:
-            mic_update = gr.update(visible=False)
-            mic_refresh = gr.update(visible=False)
+            mic_update = gr.update(visible=direction == "both")
+            mic_refresh = gr.update(visible=direction == "both")
         modes = normalize_audio_modes(audio_modes)
-        show_speaker = "speakers" in modes
-        show_virtual = "virtual" in modes
+        show_speaker = direction == "both" or "speakers" in modes
+        show_virtual = direction == "both" or "virtual" in modes
         effective = effective_direction(direction, asr_choice)
         choices, value = _merge_speaker(
             effective, current_speaker, refresh=can_refresh()
@@ -1916,7 +2536,7 @@ def build_ui() -> Any:
             effective,
             current_virtual,
             refresh=can_refresh(),
-            exclude=speaker_exclude(effective, kind),
+            exclude=speaker_exclude("both" if direction == "both" else effective, kind),
             virtual_only=True,
         )
         return (
@@ -1942,6 +2562,13 @@ def build_ui() -> Any:
     ) -> tuple[Any, Any, Any, Any]:
         modes = normalize_audio_modes(audio_modes)
         effective = effective_direction(direction, asr_choice)
+        if direction == "both":
+            return (
+                gr.update(visible=True),
+                gr.update(visible=True),
+                gr.update(visible=True),
+                gr.update(visible=True),
+            )
         if "speakers" in modes:
             choices, value = _merge_speaker(
                 effective, current_speaker, refresh=can_refresh()
@@ -1957,7 +2584,7 @@ def build_ui() -> Any:
                 effective,
                 current_virtual,
                 refresh=can_refresh(),
-                exclude=speaker_exclude(effective, source_kind),
+                exclude=speaker_exclude("both" if direction == "both" else effective, source_kind),
                 virtual_only=True,
             )
             virtual_update = gr.update(visible=True, choices=vchoices, value=vvalue)
@@ -2014,7 +2641,7 @@ def build_ui() -> Any:
             effective,
             current,
             refresh=can_refresh(),
-            exclude=speaker_exclude(effective, source_kind),
+            exclude=speaker_exclude("both" if direction == "both" else effective, source_kind),
             virtual_only=True,
         )
         return gr.update(choices=choices, value=value)
@@ -2038,7 +2665,7 @@ def build_ui() -> Any:
             effective,
             current_virtual,
             refresh=can_refresh(),
-            exclude=speaker_exclude(effective, source_kind),
+            exclude=speaker_exclude("both" if direction == "both" else effective, source_kind),
             virtual_only=True,
         )
         return (
@@ -2063,7 +2690,7 @@ def build_ui() -> Any:
             effective,
             saved["virtual_device"],
             refresh=False,
-            exclude=speaker_exclude(effective, source_kind),
+            exclude=speaker_exclude("both" if direction == "both" else effective, source_kind),
             virtual_only=True,
         )
         show_speaker = "speakers" in modes
@@ -2111,23 +2738,88 @@ def build_ui() -> Any:
             ),
         )
 
-    with gr.Blocks(title="Live Subtitle — English ⇄ မြန်မာ") as demo:
-        gr.Markdown(
-            "# Live Subtitle — English ⇄ မြန်မာ\n"
-            "**EN → MY**: Chrome/player ရဲ့ English အသံကို မြန်မာစာသားနဲ့ Howard အသံအဖြစ် ပြမယ်။  \n"
-            "**MY → EN**: မြန်မာစကား (mic / system audio) ကို English စာသားနဲ့ English အသံအဖြစ် ပြမယ်။  \n"
-            "**🧩 Customize Models**: Input/Output ဘာသာစကား + ASR · Translator · TTS ကို ကိုယ်တိုင် ရွေးပြီး စမ်းလို့ရတယ်။"
+    def on_both_model_change(
+        en_asr: Any,
+        en_translator: Any,
+        en_tts: Any,
+        my_asr: Any,
+        my_translator: Any,
+        my_tts: Any,
+    ) -> Any:
+        """Save the Both-mode model selection on every change."""
+        resolved = save_both_models(
+            {
+                "en2my": {
+                    "asr": en_asr,
+                    "translator": en_translator,
+                    "tts": en_tts,
+                },
+                "my2en": {
+                    "asr": my_asr,
+                    "translator": my_translator,
+                    "tts": my_tts,
+                },
+            }
         )
+        return gr.update(value=both_note_markdown(resolved))
+
+    def on_both_routing_change(
+        direction: str,
+        mic_choice: Any,
+        speaker_choice: Any,
+        virtual_choice: Any,
+    ) -> None:
+        """Remember the Both-mode mic / speaker / virtual-mic routing."""
+        if direction != "both":
+            return
+        save_both_routing(
+            {"mic": mic_choice, "speaker": speaker_choice, "virtual": virtual_choice}
+        )
+
+    def on_load_both() -> tuple[Any, ...]:
+        """Reload the saved Both-mode models from disk when a page opens."""
+        saved = load_both_models()
+        choices = both_model_choices()
+        return (
+            gr.update(choices=choices["en_asr"], value=saved["en2my"]["asr"]),
+            gr.update(
+                choices=choices["en_translator"],
+                value=saved["en2my"]["translator"],
+            ),
+            gr.update(choices=choices["en_tts"], value=saved["en2my"]["tts"]),
+            gr.update(choices=choices["my_asr"], value=saved["my2en"]["asr"]),
+            gr.update(
+                choices=choices["my_translator"],
+                value=saved["my2en"]["translator"],
+            ),
+            gr.update(choices=choices["my_tts"], value=saved["my2en"]["tts"]),
+            gr.update(value=both_note_markdown(saved)),
+        )
+
+    with gr.Blocks(title="Live Subtitle — English ⇄ မြန်မာ") as demo:
+        gr.Markdown("# Live Subtitle — English ⇄ မြန်မာ")
+        help_btn = gr.Button("📖 အသုံးပြုနည်း / Help ပြရန်", size="sm")
+        help_open = gr.Checkbox(value=False, visible=False)
+        with gr.Column(visible=False) as help_group:
+            gr.Markdown(
+                "**EN → MY**: Chrome/player ရဲ့ English အသံကို မြန်မာစာသားနဲ့ အသံအဖြစ် ပြမယ်။  \n"
+                "**MY → EN**: မြန်မာစကား (mic / system audio) ကို English စာသားနဲ့ English အသံအဖြစ် ပြမယ်။  \n"
+                "**🧩 Customize Models**: Input/Output ဘာသာစကား + ASR · Translator · TTS ကို ကိုယ်တိုင် ရွေး။  \n"
+                "**🔀 Both Customize**: EN→MY နဲ့ MY→EN ကို စက်တစ်လုံးတည်းမှာ တပြိုင်တည်း — ကိုယ်က မြန်မာလိုပြောရင် ဟိုဘက်က English ကြားမယ်၊ ဟိုဘက်က English ပြောရင် ကိုယ် မြန်မာလို ကြားမယ် (AirPods/Headphone နဲ့)။"
+            )
+            mode_note = gr.Markdown(MODE_NOTES["en2my"])
+            with gr.Accordion("Setup guide / ပြင်ဆင်နည်း", open=True):
+                gr.Markdown(SETUP_GUIDE)
         direction = gr.Radio(
             choices=[
-                ("English → မြန်မာ (ဗီဒီယို/အသံ နားထောင်ရန်)", "en2my"),
-                ("မြန်မာ → English (မြန်မာစကား → English စာသား + အသံ)", "my2en"),
-                ("🧩 Customize Models — ASR · Translator · TTS ကိုယ်တိုင်ရွေး", "custom"),
+                ("English → မြန်မာ", "en2my"),
+                ("မြန်မာ → English", "my2en"),
+                ("🧩 Customize Models", "custom"),
+                ("🔀 Both Customize (EN→MY + MY→EN)", "both"),
             ],
             value="en2my",
-            label="Direction / ဘာသာပြန်ဦးတည်ချက်",
+            label="Direction",
         )
-        mode_note = gr.Markdown(MODE_NOTES["en2my"])
         with gr.Accordion(
             "🧩 Customize Models — Language · ASR · Translator · TTS", open=True, visible=False
         ) as custom_group:
@@ -2135,38 +2827,33 @@ def build_ui() -> Any:
                 source_lang = gr.Dropdown(
                     choices=[(LANGUAGES[c]["label"], c) for c in INPUT_LANGUAGES],
                     value=saved_models["source"],
-                    label="Input language — အသံ/မူရင်း ဘာသာစကား",
-                    info="အသံက ဘယ်ဘာသာစကားလဲ — အဲ့ဒါကို လုပ်နိုင်တဲ့ ASR တွေပဲ အောက်မှာ ပေါ်မယ်",
+                    label="Input language",
                     allow_custom_value=True,
                 )
                 target_lang = gr.Dropdown(
                     choices=[(LANGUAGES[c]["label"], c) for c in OUTPUT_LANGUAGES],
                     value=saved_models["target"],
-                    label="Output language — ထွက်လာမယ့် ဘာသာစကား",
-                    info="ဘာသာပြန်/အသံထွက်မယ့် ဘာသာစကား — Translator နဲ့ TTS choices အလိုက်ပြောင်းမယ်",
+                    label="Output language",
                     allow_custom_value=True,
                 )
             with gr.Row():
                 asr_model = gr.Dropdown(
                     choices=saved_custom["asr_choices"],
                     value=saved_custom["asr_value"],
-                    label="ASR — အသံ → စာသား",
-                    info="Input language ကို လုပ်နိုင်တဲ့ ASR တွေပဲ ပြမယ် · Qwen3 = ဘာသာစကား ၃၀ · freococo = မြန်မာ · Raj = မြန်မာ + English",
+                    label="ASR",
                     allow_custom_value=True,
                 )
                 translator_model = gr.Dropdown(
                     choices=saved_custom["translator_choices"],
                     value=saved_custom["translator_value"],
-                    label="Translator — ဘာသာပြန် (Input → Output)",
-                    info="VoxNexus = ဘာသာစကား ၃၃ မျိုး · MyanmarTranslator / MyTranslation-300M = EN ↔ MY သာ · ဘာသာတူရင် မလိုပါ",
+                    label="Translator",
                     allow_custom_value=True,
                 )
                 tts_model = gr.Dropdown(
                     choices=saved_custom["tts_choices"],
                     value=saved_custom["tts_value"],
                     interactive=bool(saved_custom["tts_interactive"]),
-                    label="TTS — အသံ",
-                    info="Howard = မြန်မာအသံ · Kokoro am_liam = English အသံ · Nara Mini v1 shoon = မြန်မာ + English အသံ · Off = အသံမထုတ်",
+                    label="TTS",
                     allow_custom_value=True,
                 )
             custom_note = gr.Markdown(
@@ -2178,21 +2865,64 @@ def build_ui() -> Any:
                     saved_models["tts"],
                 )
             )
-        with gr.Row():
+        with gr.Accordion(
+            "🔀 Both Customize Models — EN→MY + MY→EN တပြိုင်တည်း (AirPods နဲ့)",
+            open=True,
+            visible=False,
+        ) as both_group:
+            both_note = gr.Markdown(both_note_markdown(saved_both))
+            with gr.Row():
+                both_en_asr = gr.Dropdown(
+                    choices=both_choices["en_asr"],
+                    value=saved_both["en2my"]["asr"],
+                    label="Both · EN→MY ASR",
+                    allow_custom_value=True,
+                )
+                both_en_translator = gr.Dropdown(
+                    choices=both_choices["en_translator"],
+                    value=saved_both["en2my"]["translator"],
+                    label="Both · EN→MY Translator",
+                    allow_custom_value=True,
+                )
+                both_en_tts = gr.Dropdown(
+                    choices=both_choices["en_tts"],
+                    value=saved_both["en2my"]["tts"],
+                    label="Both · EN→MY TTS",
+                    allow_custom_value=True,
+                )
+            with gr.Row():
+                both_my_asr = gr.Dropdown(
+                    choices=both_choices["my_asr"],
+                    value=saved_both["my2en"]["asr"],
+                    label="Both · MY→EN ASR",
+                    allow_custom_value=True,
+                )
+                both_my_translator = gr.Dropdown(
+                    choices=both_choices["my_translator"],
+                    value=saved_both["my2en"]["translator"],
+                    label="Both · MY→EN Translator",
+                    allow_custom_value=True,
+                )
+                both_my_tts = gr.Dropdown(
+                    choices=both_choices["my_tts"],
+                    value=saved_both["my2en"]["tts"],
+                    label="Both · MY→EN TTS",
+                    allow_custom_value=True,
+                )
+        with gr.Row() as source_kind_row:
             source_kind = gr.Radio(
                 choices=[
-                    ("System audio (BlackHole) — Chrome, VLC, QuickTime, မည်သည့်အသံမဆို", "blackhole"),
+                    ("System audio (BlackHole)", "blackhole"),
                     ("Microphone", "mic"),
                 ],
                 value="blackhole",
-                label="Source / အသံရင်းမြစ်",
+                label="Source",
             )
         with gr.Row():
             mic_device = gr.Dropdown(
-                choices=input_devices(),
-                value="default",
-                label="Microphone input / mic ရွေးရန်",
-                info="မည်သည့် mic ကနေ အသံယူမလဲ — ရွေးပြီးမှ Start နှိပ်ပါ",
+                choices=initial_mic_choices,
+                value=initial_mic,
+                label="Microphone input",
                 visible=False,
                 allow_custom_value=False,
             )
@@ -2200,15 +2930,13 @@ def build_ui() -> Any:
         audio_mode = gr.CheckboxGroup(
             choices=AUDIO_OUTPUT_CHOICES,
             value=list(initial_modes),
-            label="Audio output / အသံထွက်ပေါက် (လိုချင်တာ အားလုံး အမှန်ခြစ်ပါ)",
-            info="TTS အသံ ထွက်စေချင်တာ အားလုံး အမှန်ခြစ်ပါ — Browser Stream (LAN page), Speakers / Device (Mac speaker, AirPods), 🎙 Virtual mic (BlackHole — OmeTV/OBS စတဲ့ app ရဲ့ mic အဖြစ်)။ ဘာမှ မခြစ်ရင် စာသားပဲ (အသံမထုတ်)။ ရွေးထားတာကို သိမ်းထားမယ်။",
+            label="Audio output",
         )
         with gr.Row():
             speaker_device = gr.Dropdown(
                 choices=initial_speaker_choices,
                 value=initial_speaker,
-                label="Speaker / Output device — အသံထွက်မည့်နေရာ",
-                info="Speakers / Device mode: Auto = MacBook Air Speakers · AirPods စသည်",
+                label="Speaker / Output device",
                 visible="speakers" in initial_modes,
                 allow_custom_value=False,
             )
@@ -2219,8 +2947,7 @@ def build_ui() -> Any:
             virtual_device = gr.Dropdown(
                 choices=initial_virtual_choices,
                 value=initial_virtual,
-                label="Virtual mic device (BlackHole) — mic အဖြစ် သုံးမည့် device",
-                info="🎙 Virtual mic mode: BlackHole 16ch / 2ch ရွေး (OmeTV/OBS ရဲ့ Microphone ကို ဒီ device ရွေးပါ) · System audio source အတွက် input မဟုတ်တဲ့ device ပဲ ပြမယ်",
+                label="Virtual mic device (BlackHole)",
                 visible="virtual" in initial_modes,
                 allow_custom_value=False,
             )
@@ -2233,7 +2960,7 @@ def build_ui() -> Any:
         status_box = gr.Textbox(
             label="Status / အခြေအနေ", interactive=False, lines=1
         )
-        with gr.Row():
+        with gr.Row(visible=True) as single_boxes_row:
             with gr.Column():
                 top_label_md = gr.Markdown("**English**")
                 english_box = gr.Textbox(
@@ -2244,6 +2971,29 @@ def build_ui() -> Any:
                 burmese_box = gr.Textbox(
                     label="", show_label=False, interactive=False, lines=2
                 )
+        with gr.Group(visible=False) as both_boxes_row:
+            with gr.Row():
+                with gr.Column():
+                    gr.Markdown("**🔊 သူများပြောတာ — EN→MY · English (မူရင်း)**")
+                    both_en_src_box = gr.Textbox(
+                        label="", show_label=False, interactive=False, lines=2
+                    )
+                with gr.Column():
+                    gr.Markdown("**မြန်မာ (ဘာသာပြန်)**")
+                    both_my_out_box = gr.Textbox(
+                        label="", show_label=False, interactive=False, lines=2
+                    )
+            with gr.Row():
+                with gr.Column():
+                    gr.Markdown("**🎤 ကိုယ်ပြောတာ — MY→EN · မြန်မာ (မူရင်း)**")
+                    both_my_src_box = gr.Textbox(
+                        label="", show_label=False, interactive=False, lines=2
+                    )
+                with gr.Column():
+                    gr.Markdown("**English (ဘာသာပြန်)**")
+                    both_en_out_box = gr.Textbox(
+                        label="", show_label=False, interactive=False, lines=2
+                    )
         with gr.Accordion("Options / ရွေးချယ်စရာများ", open=True):
             with gr.Row():
                 translate_off = gr.Checkbox(
@@ -2251,6 +3001,14 @@ def build_ui() -> Any:
                 )
                 show_window = gr.Checkbox(
                     label="Floating subtitle window", value=True
+                )
+                ptt_overlay = gr.Checkbox(
+                    label="🎤 Push-to-talk overlay (MY→EN — ဖိထားမှ ဖမ်း)",
+                    value=bool(saved_ui["ptt"]),
+                )
+                advanced_diag = gr.Checkbox(
+                    label="Advanced diagnostics / အဆင့်မြင့် တိုင်းတာချက် (ဖွင့်မှ ပြမယ်)",
+                    value=False,
                 )
             speed = gr.Slider(
                 minimum=0.5,
@@ -2263,9 +3021,19 @@ def build_ui() -> Any:
         history = gr.Textbox(
             label="History / မှတ်တမ်း", interactive=False, lines=10
         )
-        with gr.Accordion("Setup guide / ပြင်ဆင်နည်း", open=False):
-            gr.Markdown(SETUP_GUIDE)
-
+        diagnostics = gr.Textbox(
+            label="Diagnostics / အခြေအနေ တိုင်းတာချက်",
+            value=metrics.format_text(),
+            interactive=False,
+            lines=4,
+        )
+        advanced_box = gr.Textbox(
+            label="Advanced diagnostics / အဆင့်မြင့် တိုင်းတာချက်",
+            value=metrics.format_advanced_text(),
+            interactive=False,
+            lines=4,
+            visible=False,
+        )
         inputs = [
             direction,
             source_kind,
@@ -2281,6 +3049,13 @@ def build_ui() -> Any:
             tts_model,
             source_lang,
             target_lang,
+            both_en_translator,
+            both_en_tts,
+            both_my_asr,
+            both_my_translator,
+            both_my_tts,
+            both_en_asr,
+            ptt_overlay,
         ]
         outputs = [
             status_box,
@@ -2291,6 +3066,12 @@ def build_ui() -> Any:
             toggle_btn,
             top_label_md,
             bottom_label_md,
+            both_en_src_box,
+            both_my_out_box,
+            both_my_src_box,
+            both_en_out_box,
+            diagnostics,
+            advanced_box,
         ]
         direction.change(
             on_direction_change,
@@ -2318,6 +3099,14 @@ def build_ui() -> Any:
                 translator_model,
                 tts_model,
                 custom_note,
+                both_group,
+                both_note,
+                source_kind_row,
+                audio_mode,
+                mic_device,
+                mic_refresh,
+                single_boxes_row,
+                both_boxes_row,
             ],
         )
         source_lang.change(
@@ -2345,6 +3134,26 @@ def build_ui() -> Any:
             inputs=[tts_model, source_lang, target_lang, asr_model, translator_model],
             outputs=[custom_note],
         )
+        both_model_inputs = [
+            both_en_asr,
+            both_en_translator,
+            both_en_tts,
+            both_my_asr,
+            both_my_translator,
+            both_my_tts,
+        ]
+        for both_picker in both_model_inputs:
+            both_picker.change(
+                on_both_model_change,
+                inputs=both_model_inputs,
+                outputs=[both_note],
+            )
+        for routing_picker in (mic_device, speaker_device, virtual_device):
+            routing_picker.change(
+                on_both_routing_change,
+                inputs=[direction, mic_device, speaker_device, virtual_device],
+                outputs=None,
+            )
         source_kind.change(
             on_source_change,
             inputs=[source_kind, mic_device, direction, speaker_device, audio_mode, asr_model, virtual_device],
@@ -2394,6 +3203,19 @@ def build_ui() -> Any:
             ],
         )
         demo.load(
+            on_load_both,
+            inputs=None,
+            outputs=[
+                both_en_asr,
+                both_en_translator,
+                both_en_tts,
+                both_my_asr,
+                both_my_translator,
+                both_my_tts,
+                both_note,
+            ],
+        )
+        demo.load(
             on_load_output,
             inputs=[source_kind, direction, asr_model],
             outputs=[
@@ -2405,6 +3227,14 @@ def build_ui() -> Any:
             ],
         )
         toggle_btn.click(on_toggle, inputs=inputs, outputs=outputs)
+        help_btn.click(
+            on_help_toggle,
+            inputs=[help_open],
+            outputs=[help_open, help_group, help_btn],
+        )
+        advanced_diag.change(
+            on_advanced_toggle, inputs=[advanced_diag], outputs=[advanced_box]
+        )
         timer = gr.Timer(0.5)
         timer.tick(refresh, inputs=None, outputs=outputs)
     return demo
