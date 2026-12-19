@@ -1,0 +1,188 @@
+# GUI_GUIDE.md — Web GUI အသုံးပြုနည်း (Gradio UI)
+
+`live_subtitle` ရဲ့ Web GUI ကို browser ကနေ ဖွင့်ပြီး Start/Stop, direction,
+model, audio output, subtitle, diagnostics အားလုံးကို ထိန်းချုပ်နိုင်တယ်။
+ဒီဖိုင်က အဆင့်လိုက် အသုံးပြုနည်း လမ်းညွှန်ချက်ပါ။
+
+## ၁။ ဖွင့်နည်း
+
+```bash
+cd live_subtitle
+./start.sh              # GUI ဖွင့်မယ် (no flags)
+# သို့မဟုတ်
+./run.sh --gui
+```
+
+- `live` command ထည့်ထားရင် (`./start.sh --install` တစ်ခါ run ပြီးသား) ဘယ်
+  folder ကနေမဆို `live` ရိုက်ရုံနဲ့ GUI ဖွင့်တယ်။
+- Browser မှာ **http://127.0.0.1:7860/** ဖွင့်ပါ (terminal မှာ URL ကို
+  ပြပေးတယ်)။
+- ပထမဆုံး Start နှိပ်ရင် model တွေ တင်ရလို့ ~20–40 s ကြာနိုင်တယ် (status
+  box မှာ အဆင့်တိုင်း ပြမယ်)။
+
+## ၂။ မျက်နှာပြင် အပေါ်မှ အောက်သို့
+
+1. **📖 အသုံးပြုနည်း / Help ပြရန်** — နှိပ်ရင် mode ရှင်းလင်းချက်နဲ့ Setup
+   guide ပေါ်လာမယ်; ပြန်နှိပ်ရင် (`✖ အသုံးပြုနည်း ပိတ်ရန်`) ပြန်ပိတ်မယ်။
+   ပုံမှန်အခါ ဖျောက်ထားလို့ UI ရှင်းနေတယ်။
+2. **Direction** (radio) — ရွေးချယ်စရာ ၄ မျိုး:
+   - **English → မြန်မာ** — EN→MY (သူများပြောတဲ့ English ကို မြန်မာစာသား +
+     အသံ)
+   - **မြန်မာ → English** — MY→EN (မြန်မာစကားကို English စာသား + အသံ)
+   - **🧩 Customize Models** — ဘာသာစကား + ASR/Translator/TTS ကိုယ်တိုင်ရွေး
+   - **🔀 Both Customize (EN→MY + MY→EN)** — နှစ်ဖက်တစ်ပြိုင်တည်း
+3. **🧩 Customize Models** (direction = Customize ရွေးမှ ပေါ်) —
+   Input language / Output language ရွေးပြီး ASR · Translator · TTS ရွေး
+   (ဘာသာစကားနဲ့ ကိုက်တဲ့ model ပဲ dropdown မှာ ပေါ်တယ်)။ ရွေးတိုင်း
+   `.cache/custom_models.json` မှာ အလိုအလျောက် save ဖြစ်တယ်။
+4. **🔀 Both Customize Models** (direction = Both ရွေးမှ ပေါ်) —
+   EN→MY leg အတွက် ASR/Translator/TTS နဲ့ MY→EN leg အတွက်
+   ASR/Translator/TTS (စုစုပေါင်း ၆ dropdown)။ `.cache/both_models.json` မှာ
+   save ဖြစ်တယ်။
+5. **Source** (radio) — `System audio (BlackHole)` သို့မဟုတ် `Microphone`။
+   - **System audio** = BlackHole 2ch (Multi-Output Device ကနေ ယူ) — EN→MY
+     အတွက် သူများပြောတဲ့အသံ/Chrome/player အသံ။
+   - **Microphone** = ရွေးထားတဲ့ mic (အောက်က **Microphone input** dropdown
+     ပေါ်လာမယ်; `Auto (system default input)` သို့မဟုတ် တစ်ခ်ခု)။
+   - Both mode မှာ Source radio ကို ဖျောက်ထားပြီး mic / speaker / virtual
+     dropdown ကို အမြဲ ရွေးလို့ရတယ် (EN→MY က BlackHole 2ch ကနေ ဖမ်းမယ်,
+     MY→EN က ရွေးထားတဲ့ mic ကနေ ဖမ်းမယ်)။
+6. **Audio output** (checkbox — လိုချင်တာ အားလုံး တစ်ခါတည်း ခြစ်နိုင်တယ်):
+   - **Browser Stream (LAN page)** — default။ TTS အသံကို LAN page
+     (`http://<Mac-IP>:8765/`) ကနေ နားထောင်။
+   - **Speakers / Device** — Mac output device (AirPods, MacBook Air Speakers,
+     Bluetooth …) ကနေ တိုက်ရိုက်ထုတ်။ `Speaker / Output device` dropdown
+     ပေါ်လာမယ်။
+   - **🎙 Virtual mic (BlackHole)** — TTS အသံကို BlackHole ထဲ ပို့ပြီး
+     OmeTV/OBS/Zoom တို့ရဲ့ microphone အဖြစ် သုံး။ `Virtual mic device
+     (BlackHole)` dropdown ပေါ်လာမယ် (input သုံးနေတဲ့ BlackHole ကို ဖယ်ထားတယ်;
+     မတူတဲ့ device လိုတယ် — BlackHole 16ch လိုရင်
+     `brew install --cask blackhole-16ch`)။
+   - ဘာမှ မခြစ်ရင် TTS မတင်ဘဲ စာသားပဲ ပြမယ်။ ရွေးထားတာတွေကို
+     `.cache/output_settings.json` မှာ save ထားတယ်။
+7. **▶ Start / ■ Stop** (toggle button တစ်ခုတည်း) — Start နှိပ်ရင် model
+   တွေ တင်ပြီး capture စတယ်; run နေစဉ် ခလုတ်က **■ Stop** ဖြစ်သွားတယ်,
+   ပြန်နှိပ်ရင် ချက်ချင်းရပ်တယ် (queue ထဲက အသံတွေ လွှင့်ပစ်တယ်)။
+   **🔄 Refresh device list (mic + output)** — AirPods/Bluetooth/mic အသစ်
+   ထိုးပြီး စာရင်း မပြင်ရင် နှိပ်ပါ (dropdown တစ်ခုချင်းစီမှာလည်း refresh
+   button ရှိတယ်)။
+8. **Status / အခြေအနေ** — လက်ရှိ အခြေအနေ (model တင်နေတယ် / listening /
+   PTT …)။
+9. **စာသား box များ** — ပုံမှန် mode: English box + မြန်မာ box။ Both mode:
+   box နှစ်စုံ — **🔊 သူများပြောတာ (EN→MY)**: English မူရင်း → မြန်မာ
+   ဘာသာပြန်; **🎤 ကိုယ်ပြောတာ (MY→EN)**: မြန်မာ မူရင်း → English ဘာသာပြန်။
+10. **Options / ရွေးချယ်စရာများ**:
+    - **English only** (EN→MY) / **မြန်မာစာသားပဲ ပြ** (MY→EN) — ဘာသာပြန်
+      မလုပ်ဘဲ မူရင်းစာသားပဲ ပြ (အသံမထုတ်)။
+    - **Floating subtitle window** — always-on-top floating subtitle window
+      ဖွင့် (Both mode မှာ window နှစ်ခု — EN→MY နဲ့ MY→EN — တစ်ခုနဲ့တစ်ခု
+      မထပ်အောင် ရွှေ့ထားတယ်; mouse နဲ့ ဆွဲရွှေ့လို့ရတယ်)။
+    - **🎤 Push-to-talk overlay (MY→EN — ဖိထားမှ ဖမ်း)** — session စတဲ့အခါ
+      ညာဘက်အပေါ်ထောင့်မှာ ခလုတ်လေး ပေါ်လာမယ်; ဖိထားစဉ်ပဲ MY→EN leg က
+      mic ကို နားထောင်ပြီး လွှတ်လိုက်တာနဲ့ ချက်ချင်း English ပြန်ပို့တယ်
+      (pause/settle စောင့်စရာမလို)။ စကားမပြောဘဲ နှိပ်မိရင် ဘာမှ မပို့ဘဲ
+      ပစ်တယ်။ EN→MY leg ကို မထိဘူး။ Checkbox က `.cache/ui_settings.json`
+      မှာ save ဖြစ်တယ်။
+    - **Advanced diagnostics / အဆင့်မြင့် တိုင်းတာချက်** — ဖွင့်ရင် p95 latency,
+      queue depth, error count, uptime စတဲ့ အသေးစိတ် box ပေါ်လာမယ် (default
+      ပိတ်)။
+    - **TTS speed / အသံအမြန်နှုန်း** — Browser Stream အတွက်ပဲ (0.5–2.0,
+      default 1.25); Speakers က natural speed။
+11. **LAN page link** — Browser Stream ဖွင့်ထားရင် `http://<Mac-IP>:8765/`
+    ကို ပြပေးမယ်။
+12. **History / မှတ်တမ်း** — စာကြောင်းတိုင်း (`EN:`/`MY:`; Both mode မှာ
+    `[en2my]`/`[my2en]` တပ်ပြီး)။
+13. **Diagnostics / အခြေအနေ တိုင်းတာချက်** — ASR · Translate · TTS latency
+    (ms), drop count (TTS queue, translate queue, speaker backlog, browser
+    queue, no-voice, loop guard), input RMS + VAD noise floor, လက်ရှိ/အမြင့်ဆုံး
+    memory (RSS)။ Session အသစ် Start တိုင်း ပြန်စတယ်။
+
+## ၃။ အသုံးများတဲ့ flow များ
+
+### A. EN → MY — Chrome / player ရဲ့ English အသံကို မြန်မာလို နားထောင်
+
+1. Direction = **English → မြန်မာ**
+2. Source = **System audio (BlackHole)** (BlackHole 2ch + Multi-Output Device
+   ချိန်ထားရမယ် — `README.md` "သင်ကိုယ်တိုင် လုပ်ရမယ့် အရာ" ကြည့်ပါ)
+3. Audio output = **Browser Stream** (default) / **Speakers** / **Virtual mic**
+   — လိုတာ ခြစ်
+4. **▶ Start** → LAN page ကို ဖွင့်ပြီး အသံနားထောင် (autoplay တားထားရင်
+   screen တစ်ချက်တို့ပါ)
+5. ရပ်ချင်ရင် **■ Stop**
+
+### B. MY → EN — မြန်မာလိုပြောပြီး English အသံထွက်
+
+1. Direction = **မြန်မာ → English**
+2. Source = **Microphone** → **Microphone input** ရွေး (Auto သို့မဟုတ်
+   mic တစ်ခ်ခု)
+3. Audio output = **Virtual mic (BlackHole 16ch)** (OmeTV/Meet ရဲ့ mic အဖြစ်
+   သုံးရန်) သို့မဟုတ် **Speakers** / **Browser Stream**
+4. လိုရင် Options → **🎤 Push-to-talk overlay** ခြစ်
+5. **▶ Start** → စကားပြော (PTT ဆိုရင် ညာဘက်အပေါ်ထောင့်က ခလုတ်ကို ဖိထားပြီး
+   ပြော၊ လွှတ်လိုက်ရင် English ထွက်မယ်)
+
+### C. Customize Models — ဘာသာစကား/model ကိုယ်တိုင်ရွေး
+
+1. Direction = **🧩 Customize Models**
+2. **Input language** → **Output language** ရွေး
+3. **ASR** · **Translator** · **TTS** ရွေး (ဘာသာစကားနဲ့ မကိုက်တဲ့ model
+   မပေါ်ဘူး; Translator = Off ဆိုရင် ဘာသာမပြန်ဘဲ စာသားပဲ; ဘာသာစကားတူဆိုရင်
+   TTS က မူရင်းစာသားကို ဖတ်မယ်)
+4. Source / Audio output ရွေး → **▶ Start** (ရွေးချယ်မှုတိုင်း save ဖြစ်ပြီး
+   နောက်တစ်ခါ ဝင်ရင် အတိုင်းပြန်ပေါ်တယ်)
+
+### D. Both Customize — EN→MY + MY→EN တစ်ပြိုင်တည်း (OmeTV/Meet)
+
+1. Direction = **🔀 Both Customize (EN→MY + MY→EN)**
+2. Model ၆ ခု ရွေး (default — EN→MY: Qwen3-ASR + MyTranslation-300M-Base +
+   Nara Mini v1; MY→EN: freococo + MyanmarTranslator-210M-Pro + Kokoro-82M)
+3. Device တွေ ရွေး — **Mic** (ကိုယ့်အသံအတွက်), **Speaker / Output device**
+   (AirPods/Headphone — EN→MY မြန်မာအသံ), **Virtual mic** (BlackHole 16ch —
+   MY→EN English အသံကို ဟိုဘက်က ကြားမယ်)။ ⚠️ **နားကြပ်သုံးပါ** — speaker
+   ကနေ ထွက်တဲ့ မြန်မာအသံ mic ထဲ ပြန်ဝင်ရင် echo ဖြစ်တယ်။ BlackHole 2ch
+   (system input) နဲ့ virtual mic (BlackHole 16ch) မတူရမယ်။
+4. **▶ Start** → စာသား box နှစ်စုံ၊ floating window နှစ်ခု (ခြစ်ထားရင်) နဲ့
+   history `[en2my]`/`[my2en]` tags တွေ တွေ့ရမယ်။
+
+## ၄။ LAN page (`http://<Mac-IP>:8765/`) — Browser Stream
+
+- Browser Stream ခြစ်ထားရင် TTS အသံကို LAN page ကနေ နားထောင်တယ်
+  (ဖုန်း/တခြား device ကနေလည်း ရ; Mac နဲ့ တစ်ခုတည်းသော network ပေါ်မှာ)။
+- Page ဖွင့်တာနဲ့ အသံ auto-play စမ်းတယ် (browser က တားထားရင် screen ကို
+  တစ်ချက်တို့ပါ)။ စာသားက screen အလယ်မှာ ပြတယ်။
+- ဖုန်း screen မပိတ်အောင် wake lock ထိန်းထားပြီး Mac ဘက်မှာ `caffeinate`
+  နဲ့ နိုးနေစေတယ်။
+- ၄ စက္ကန့်ထက် နောက်ကျနေတဲ့ audio backlog ကို ပစ်ပြီး auto-reconnect လုပ်တယ်
+  (လိုရင် `↻ Restart connection` နှိပ်လို့ရတယ်)။
+- Stream port 8765 မှာ authentication မရှိလို့ ယုံကြည်ရတဲ့ local network
+  မှာပဲ ဖွင့်ပါ။
+
+## ၅။ Settings သိမ်းရာ ဖိုင်များ (parent `.cache/`)
+
+| ဖိုင် | ဘာသိမ်းသလဲ |
+|---|---|
+| `.cache/custom_models.json` | Customize Models ရွေးချယ်မှု (source, target, asr, translator, tts) |
+| `.cache/both_models.json` | Both Customize model ၆ ခု |
+| `.cache/both_routing.json` | Both mode device ရွေးချယ်မှု (mic, speaker, virtual) |
+| `.cache/output_settings.json` | Audio output checkbox + speaker/virtual device |
+| `.cache/ui_settings.json` | Push-to-talk overlay checkbox |
+
+Page reload / app restart လုပ်လည်း အတိုင်းပြန်ပေါ်တယ်။
+
+## ၆။ ပြဿနာများ (အမြန်ရှာနည်း)
+
+- **Status မှာ BlackHole မတွေ့ဘူး** → `brew install --cask blackhole-2ch` +
+  Multi-Output Device ချိန် (`README.md` ကြည့်ပါ)။
+- **AirPods/mic အသစ်ထိုးပြီး dropdown မပြင်** → **🔄 Refresh device list**
+  နှိပ်ပါ။
+- **Virtual mic dropdown မှာ BlackHole 16ch မရှိ** →
+  `brew install --cask blackhole-16ch`။
+- **Input နဲ့ output device တူနေရင်** → System audio အတွက် BlackHole 2ch ကို
+  input သုံးပြီး output ကို BlackHole 16ch ရွေးပါ (PortAudio error တက်တယ်)။
+- **TTS အသံ မထွက်** → Audio output checkbox ခြစ်ထားရဲ့လား၊ Browser Stream
+  ဆိုရင် LAN page ဖွင့်ထားရဲ့လား၊ TTS = Off မဟုတ်ရဲ့လား စစ်ပါ။
+- **First Start နှေးတယ်** → model တင်နေတာ (~20–40 s ပထမအကြိမ်)။
+- **Myanmar text မထွက် / error** → Diagnostics box နဲ့ History ကို ကြည့်ပါ;
+  model ဖိုင်တွေ ရှိမရှိ `MODELS.md` §၃ runbook နဲ့ စစ်ပါ။
+- အသေးစိတ် CLI/GUI အခြေအနေ — `PROJECT_STATE.md` §0 (handoff) နဲ့ §6
+  (recent changes); model အသုံးပြုပုံ — `MODELS_USAGE.md`။

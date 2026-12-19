@@ -9,3 +9,10 @@ __pycache__/
 *.aiff
 .DS_Store
 raj-0.6b-gguf/
+*.gguf
+*.onnx
+*.safetensors
+*.pt
+*.pth
+.env
+.env.*

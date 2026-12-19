@@ -1,8 +1,10 @@
 # MODELS.md — AI models သွင်းနည်း (AI agents အတွက် runbook)
 
-ဒီ repo (private) ထဲမှာ **AI model ဖိုင်တွေ မပါဘူး** (`.cache/`, `third_party/`, `.venv/` အားလုံး `.gitignore` ထဲမှာ)။ ဒီဖိုင်က အခြား Mac ပေါ်မှာ project ကို clone ပြီး model တွေ အလွယ်တကူ သွင်းဖို့ AI agent တစ်ယောက် run ရုံနဲ့ ရအောင် command အားလုံးကို စုထားတာပါ။
+ဒီ repo ထဲမှာ **AI model ဖိုင်တွေ မပါဘူး** (`.cache/`, `third_party/`, `.venv/` အားလုံး `.gitignore` ထဲမှာ)။ Code က [MIT License](LICENSE) အောက်မှာ ရှိပြီး model weights တွေက သီးခြား license တွေအောက်မှာ ရှိတယ် — `MODELS_USAGE.md` §၆ ကို ကြည့်ပါ။ ဒီဖိုင်က အခြား Mac ပေါ်မှာ project ကို clone ပြီး model တွေ အလွယ်တကူ သွင်းဖို့ AI agent တစ်ယောက် run ရုံနဲ့ ရအောင် command အားလုံးကို စုထားတာပါ။
 
-## ၁။ လိုအပ်တဲ့ Models (၃ ခု + engine ၁ ခု)
+> Model တစ်ခုချင်းစီကို **ဘယ် mode / ဘယ် pipeline အဆင့် / ဘယ် code ဖိုင်**မှာ ဘယ်လိုသုံးထားသလဲ ဆိုတာကို **`MODELS_USAGE.md`** မှာ သီးသန့် ပြထားတယ်။
+
+## ၁။ လိုအပ်တဲ့ Models များ (ASR ၄ + Translator ၃ + TTS ၃ + engine ၁)
 
 | ဘာအတွက်လဲ | Model | Source | သိမ်းရမယ့် နေရာ | အရွယ် | License |
 |---|---|---|---|---|---|
@@ -10,11 +12,12 @@
 | မြန်မာအသံ (TTS) | `aungzaythant/Howard-0.6B` (`mlx/*` + `assets/voice-reference.wav`) | https://huggingface.co/aungzaythant/Howard-0.6B | `../.cache/models/mlx/` + `../.cache/models/assets/voice-reference.wav` | ~1.9 GB | Apache-2.0 |
 | English → မြန်မာ ဘာသာပြန် | `voxnexusai/VoxNexus-MT-0.6B-GGUF` → `VoxNexus-MT-0.6B-Q4_0.gguf` | https://huggingface.co/voxnexusai/VoxNexus-MT-0.6B-GGUF (**gated**) | `../.cache/models/VoxNexus-MT-0.6B-Q4_0.gguf` | ~346 MB | VoxNexus Community License 1.0 + Gemma terms |
 | ဘာသာပြန် engine (CLI) | `voxnexus-mt.cpp` → `voxnexus-mt-cli` | https://github.com/VoxNexusAI/voxnexus-mt.cpp | `../third_party/voxnexus-mt.cpp/build/bin/voxnexus-mt-cli` | source+build ~255 MB | MIT (repo ရဲ့ license ကြည့်ပါ) |
-| MY→EN ASR | `aungzaythant/Raj-0.6B` (`mlx/*`) | https://huggingface.co/aungzaythant/Raj-0.6B | `../.cache/models/raj-0.6b-mlx/mlx/` | ~1.02 GB | — (model card ကြည့်ပါ) |
+| MY→EN ASR (default) | `freococo/myanmar_asr` (`model.py` + weights; 23.8M Conformer CTC) | https://huggingface.co/freococo/myanmar_asr | `../.cache/models/myanmar-asr-freococo/` | ~95 MB | Apache-2.0 |
+| MY→EN ASR (streaming, ရွေးချယ်) | `aungzaythant/Raj-0.6B` (`mlx/*`) | https://huggingface.co/aungzaythant/Raj-0.6B | `../.cache/models/raj-0.6b-mlx/mlx/` | ~1.02 GB | Apache-2.0 |
 | MY→EN ASR (ရွေးချယ် — မြန်မာ + English, ONNX CPU) | `YeeNyunn/nara-sar` (`onnx/acoustic.onnx` INT8, `language.lm`, `sar.json`, `sar_decoder.py`, `sar_syllables.py`, `tokenizer.model`, `config.json` — `model.safetensors`/fp32 ONNX မလိုဘူး) | https://huggingface.co/YeeNyunn/nara-sar | `../.cache/models/nara-sar/` | ~450 MB (INT8) | Apache-2.0 |
-| MY→EN ဘာသာပြန် | `freococo/MyanmarTranslator-210M-Pro` | https://huggingface.co/freococo/MyanmarTranslator-210M-Pro | `../.cache/models/myanmar-translator-210m/` | ~424 MB | — (model card ကြည့်ပါ) |
+| MY→EN ဘာသာပြန် | `freococo/MyanmarTranslator-210M-Pro` | https://huggingface.co/freococo/MyanmarTranslator-210M-Pro | `../.cache/models/myanmar-translator-210m/` | ~424 MB | Apache-2.0 |
 | MY→EN English TTS | `mlx-community/Kokoro-82M-4bit` + `voices/am_liam.safetensors` | https://huggingface.co/hexgrad/Kokoro-82M | `../.cache/models/kokoro-82m/` | ~283 MB | Apache-2.0 |
-| Customize Models — ဘာသာပြန် အသစ် (EN ↔ MY) | `freococo/MyTranslation_300M_Base` (root files ပဲ: `model.safetensors`, `tokenizer.model`, `config.json`, `modeling_mytranslation.py`, `configuration_mytranslation.py`, …) | https://huggingface.co/freococo/MyTranslation_300M_Base | `../.cache/models/mytranslation-300m/` | ~600 MB | — (model card ကြည့်ပါ) |
+| Customize Models — ဘာသာပြန် အသစ် (EN ↔ MY) | `freococo/MyTranslation_300M_Base` (root files ပဲ: `model.safetensors`, `tokenizer.model`, `config.json`, `modeling_mytranslation.py`, `configuration_mytranslation.py`, …) | https://huggingface.co/freococo/MyTranslation_300M_Base | `../.cache/models/mytranslation-300m/` | ~600 MB | Apache-2.0 |
 | Customize Models — TTS အသစ် (မြန်မာ + English, voice `shoon`) | `YeeNyunn/nara-mini-v1` (`onnx/shoon/*`, `frontend/*`, `config.json`, `synthesize.py` — voice တစ်မျိုးပဲ သုံးတယ်) | https://huggingface.co/YeeNyunn/nara-mini-v1 | `../.cache/models/nara-mini-v1/` | ~190 MB (shoon only) | Apache-2.0 |
 
 MY→EN အတွက် ထပ်လိုတဲ့ Python packages (parent venv): `mlx-qwen3-asr==0.4.4`, `torch` (MPS), `misaki`, `num2words`, `spacy` + `en_core_web_sm`, `phonemizer-fork`, `espeakng-loader`, `onnxruntime` (Nara TTS)။ (ဒါတွေကို `pip install torch mlx-qwen3-asr==0.4.4 misaki num2words spacy phonemizer-fork espeakng-loader onnxruntime` နဲ့ ထည့်ပါ; `misaki[en]` က py3.13 မှာ build fail ဖြစ်တယ်။)
@@ -57,12 +60,12 @@ git --version
 ffmpeg -version | head -1   # မရှိရင်: brew install ffmpeg
 ```
 
-### Step 2 — Clone (private repo, GitHub auth လိုတယ်)
+### Step 2 — Clone (လက်ရှိ private repo ဖြစ်နေသေးရင် GitHub auth လိုတယ်)
 
 ```bash
 gh auth status || gh auth login
 cd <workspace>
-gh repo clone kowinhtike/live_subtitle      # private repo
+gh repo clone kowinhtike/live_subtitle      # private repo (public ဖြစ်သွားရင် auth မလို)
 cd live_subtitle
 ```
 
@@ -162,7 +165,7 @@ ls -lh ../.cache/models/mlx/model.safetensors \
        ../third_party/voxnexus-mt.cpp/build/bin/voxnexus-mt-cli
 ls ../.cache/huggingface/hub/ | grep -i qwen3-asr
 
-# Test suite (27 pass ဖြစ်ရမယ်)
+# Test suite (231 pass ဖြစ်ရမယ်)
 env -i HOME="$HOME" \
   PATH="$PWD/../.venv/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
   LANG=en_US.UTF-8 PYTHONPATH="$PWD/src" \
@@ -215,4 +218,4 @@ CLI flag `--model`, `--vox-model`, `--vox-cli` နဲ့လည်း override �
 ## ၆။ Repo မှာ ဘာတွေ မတင်ရ
 
 - `.cache/` (models, HF cache, compiled window binary), `third_party/` (VoxNexus source/build), `.venv/` — `.gitignore` က ကာကွယ်ထားပြီးသား။
-- Model ဖိုင် သို့မဟုတ် token/key များ commit မလုပ်ပါနဲ့။ Repo က **private** ဖြစ်တယ်။
+- Model ဖိုင် သို့မဟုတ် token/key များ commit မလုပ်ပါနဲ့။ လက်ရှိ repo က private ဖြစ်နေသေးပြီး နောက်ပိုင်း public ဖြစ်လာနိုင်တယ် — repo ထဲမှာ code (MIT) ပဲ ထည့်ပြီး weights တွေကို `.cache/` ထဲမှာပဲ ထားပါ။

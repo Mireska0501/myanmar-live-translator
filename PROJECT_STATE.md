@@ -2,9 +2,13 @@
 
 Snapshot for AI agents (last updated: 2026-12-19 19:05, Asia/Yangon).
 **Read this file first** — §0 is the one-screen handoff. Deeper reference:
-`AGENTS.md` (full design + history, Burmese), `MODELS.md` (model install
-runbook), `README.md` (Burmese user guide), `.workbuddy-ai/memory/` (daily
-work logs).
+`MODELS_USAGE.md` (every AI model → where/how it is used: mode, pipeline
+stage, code file, runtime, default), `MODELS.md` (model install runbook),
+`GUI_GUIDE.md` (step-by-step Web GUI usage: screens, modes, options, LAN
+page, settings, troubleshooting), `README.en.md` (English quick start),
+`LICENSE` (MIT), `CONTRIBUTING.md`, `SECURITY.md`, `AGENTS.md` (full design
++ history, Burmese), `README.md` (Burmese user guide), `.workbuddy-ai/memory/`
+(daily work logs).
 
 ## 0. Status at a glance (handoff for the next agent)
 
@@ -31,6 +35,16 @@ and smoke-tested live in the GUI. The tree is clean and pushed to
 
 **What "done" means here:** the user can run `live` (or `./start.sh`) and use
 all four GUI modes with real models on this Mac. No known blocking bugs.
+
+**Open-source readiness (prepared 2026-12-19, repo stays private for now):**
+MIT `LICENSE`; `README.en.md`; `CONTRIBUTING.md`; `SECURITY.md` (LAN stream
+has no auth — documented); `MODELS_USAGE.md` §6 license table (all models
+Apache-2.0 except gated VoxNexus-MT: VoxNexus Community License 1.0 + Gemma
+Terms, weights must not be redistributed); weights never in git (`.gitignore`
+also blocks `*.gguf`/`*.onnx`/`*.safetensors`/`.env`); no secrets in git
+history; personal local paths in docs replaced with `<workspace>`. Before
+making the repo public: decide whether to keep the GitHub username/repo URL
+in docs (it is already the remote) and re-check model licenses if they change.
 
 **Open / watch items (not blocking):**
 - One-off GUI process SIGSEGV (exit 139) after Howard TTS load on 2026-12-19;
@@ -62,7 +76,7 @@ with a Gradio GUI and a CLI. Four modes:
 | Direction | Flow |
 |---|---|
 | **EN → MY** (`en2my`, default) | system audio (BlackHole 2ch) or mic → `UtteranceChunker` → **Qwen3-ASR-0.6B (MLX)** → translator (default **VoxNexus-MT-0.6B GGUF** via persistent CLI) → Burmese subtitles (terminal + always-on-top AppKit window) → optional TTS (**Howard 0.6B MLX**) streamed to LAN browser (`/pcm`, `/stream`) and/or local speakers / virtual mic. |
-| **MY → EN** (`my2en`) | mic or system audio → `make_my_asr()` (**freococo/myanmar_asr** CPU default, **Raj-0.6B MLX streaming** via `MY_ASR=raj` / GUI, or **Nara SAR** ONNX CPU Burmese+English via `MY_ASR=nara_sar` / GUI) → `run_my_to_en()` VAD pause+settle endpoint → **MyanmarTranslator-210M-Pro** (or VoxNexus) → English subtitles → **Kokoro-82M** TTS (or Howard/Nara) → LAN stream and/or local speakers / BlackHole virtual mic. |
+| **MY → EN** (`my2en`) | mic or system audio → `make_my_asr()` (**freococo/myanmar_asr** CPU default, **Raj-0.6B MLX streaming** via `MY_ASR=raj` / GUI, or **Nara SAR** ONNX CPU Burmese+English via `MY_ASR=nara_sar` / GUI) → `run_my_to_en()` VAD pause+settle endpoint → translator (**VoxNexus-MT-0.6B** is `make_my_translator()` default; **MyanmarTranslator-210M-Pro** is the saved GUI / Both MY→EN selection; MyTranslation-300M-Base also selectable) → English subtitles → **Kokoro-82M** TTS (or Howard/Nara) → LAN stream and/or local speakers / BlackHole virtual mic. |
 | **Customize Models** (`custom`) | User picks input language, output language, ASR, translator, TTS; language-aware choices; settings saved on every change and restored on next visit. |
 | **Both Customize** (`both`) | EN→MY and MY→EN run **in parallel on one machine**, each with its own translator/TTS instances, queues and input device: EN→MY = BlackHole 2ch → Qwen3-ASR → translator → TTS → speaker/headphone (AirPods); MY→EN = mic → freococo/Raj/Nara SAR → translator → TTS → virtual mic (BlackHole 16ch). History lines tagged `[en2my]`/`[my2en]`; combined status `EN→MY: … · MY→EN: …`; two box pairs (EN→MY: other person's English → Burmese; MY→EN: my Burmese → English); two floating subtitle windows when the option is on; models saved to `.cache/both_models.json`, routing to `.cache/both_routing.json`. |
 
@@ -72,7 +86,7 @@ GUI the default output mode is `stream` (browser audio), stored in
 
 ## 2. Repo layout and git state
 
-Workspace root: `/Volumes/LEGION_SSD/PycharmProjects/Realtime Translation/`
+Workspace root: `<workspace>/` (e.g. `/path/to/Realtime Translation/`; this project lives in `<workspace>/live_subtitle/`)
 
 ```
 .venv/                 Python 3.13 venv (gradio 6.33.1, torch, transformers, mlx, mlx_audio, mlx_qwen3_asr, onnxruntime ...)
@@ -83,11 +97,13 @@ live_subtitle/         the project — its own standalone git repo (branch main)
 ```
 
 `live_subtitle/` git: branch `main`, remote `origin`
-(`https://github.com/kowinhtike/live_subtitle.git`). All current work
-(metrics, `start.sh` launcher, PTT overlay, Both Customize, Nara SAR ASR +
-latency fix, wiring fix, docs) is committed and pushed (2026-12-19); run
-`git log -1` for the exact HEAD. **Do not commit, push, release or upload
-anything unless the user explicitly asks.**
+(`https://github.com/kowinhtike/live_subtitle.git`, **currently private** —
+planned to be opened later). Source code is [MIT](LICENSE); model weights are
+not in git. All current work (metrics, `start.sh` launcher, PTT overlay, Both
+Customize, Nara SAR ASR + latency fix, wiring fix, docs, open-source prep) is
+committed/pushed or pending commit (2026-12-19); run `git log -1` for the
+exact HEAD. **Do not commit, push, release or upload anything unless the user
+explicitly asks.**
 
 ### Source files (`live_subtitle/src/live_subtitle/`)
 

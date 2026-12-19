@@ -1,0 +1,103 @@
+# Live Subtitle — English ⇄ Burmese real-time speech translation
+
+A local, real-time speech translation app for macOS (Apple Silicon) with a
+Gradio web GUI and a CLI. It translates **English → Burmese** and
+**Burmese → English** live, shows subtitles, and speaks the translation
+through your speakers, a virtual microphone, or a LAN browser stream.
+
+> Burmese guide: [README.md](README.md) · GUI usage (Burmese):
+> [GUI_GUIDE.md](GUI_GUIDE.md) · Models & licenses: [MODELS_USAGE.md](MODELS_USAGE.md) ·
+> Model install runbook: [MODELS.md](MODELS.md)
+
+## Features
+
+- **EN → MY**: system audio (BlackHole) or mic → Qwen3-ASR-0.6B (MLX) →
+  VoxNexus-MT-0.6B (GGUF) → subtitles (terminal + floating AppKit window) →
+  Howard-0.6B TTS (MLX) → LAN stream / speakers / virtual mic.
+- **MY → EN**: mic or system audio → ASR (**freococo/myanmar_asr** CPU
+  default, **Raj-0.6B** MLX streaming, or **Nara SAR** ONNX CPU Burmese +
+  English) → translator (VoxNexus-MT-0.6B / MyanmarTranslator-210M-Pro /
+  MyTranslation-300M-Base) → English subtitles → Kokoro-82M / Howard / Nara
+  Mini v1 TTS → LAN stream / speakers / BlackHole virtual mic.
+- **Customize Models**: pick input language (30) + output language (33) and
+  language-aware ASR / translator / TTS; selections saved automatically.
+- **Both Customize**: run EN→MY and MY→EN in parallel on one Mac (two text
+  box pairs, two floating subtitle windows, per-leg `[en2my]`/`[my2en]`
+  history tags).
+- **Push-to-talk overlay** for MY→EN (hold the top-right button to talk,
+  release to translate immediately).
+- **Observability**: Diagnostics box (stage latencies, drop counters, queue
+  depths, input RMS, process RSS) with optional advanced panel.
+- **Runaway guards**: VAD no-voice discard, repetition-loop guard, bounded
+  queues, 12 s monologue cap — RAM/CPU stay bounded on silence/noise.
+- **One-command launcher**: `./start.sh` (GUI by default, CLI with flags),
+  `--setup`, and `--install` for a short `live` command.
+- **231 tests** (`pytest`) covering VAD, dedup, translator, UI, TTS,
+  pipeline, web stream, GUI wiring, MY→EN pipeline, models, metrics, launcher.
+
+## Requirements
+
+- macOS 13.5+ on Apple Silicon (arm64), 16 GB RAM recommended
+- ~6 GB free disk for models; Python 3.11+; `ffmpeg`; Xcode CLT (`swiftc`)
+- [BlackHole](https://existential.audio/blackhole/) 2ch (and 16ch for
+  simultaneous system-audio input + virtual mic output)
+
+## Quick start
+
+```bash
+# 1. Python environment (parent-level .venv) + packages
+./start.sh --setup
+
+# 2. Download model weights (see MODELS.md for the full runbook)
+#    Qwen3-ASR-0.6B-8bit, Howard-0.6B, VoxNexus-MT-0.6B-GGUF + CLI build,
+#    and optional MY→EN / Customize models
+
+# 3. Run
+./start.sh                      # Web GUI → http://127.0.0.1:7860/
+./start.sh --direction my2en    # CLI: mic → English → virtual mic
+./start.sh --install            # adds the `live` command to ~/.local/bin
+```
+
+Model weights are **not** in this repository (`.cache/`, `third_party/`,
+`.venv/` are git-ignored). See [MODELS.md](MODELS.md) for download commands
+and [MODELS_USAGE.md](MODELS_USAGE.md) for what each model does, where it is
+used (mode / pipeline stage / code file), and its license.
+
+## Tests
+
+```bash
+env -i HOME="$HOME" \
+  PATH="$PWD/../.venv/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
+  LANG=en_US.UTF-8 PYTHONPATH="$PWD/src" \
+  ../.venv/bin/python -m pytest -q --basetemp=.pytest_tmp_check
+rm -rf .pytest_tmp_check
+```
+
+## Security / privacy
+
+- Everything runs locally on your Mac; audio and text are not sent to any
+  cloud service. Only model downloads use the network (Hugging Face).
+- The Gradio UI listens on `127.0.0.1:7860` (local only).
+- The optional LAN audio stream (`--web`, port 8765) has **no
+  authentication** — enable it only on a trusted local network. See
+  [SECURITY.md](SECURITY.md).
+
+## License
+
+Source code: [MIT](LICENSE). Model weights are not included and remain under
+their own licenses — all current models are Apache-2.0 except
+VoxNexus-MT-0.6B (VoxNexus Community License 1.0 + Gemma Terms of Use,
+gated; do not redistribute weights). Full table: [MODELS_USAGE.md](MODELS_USAGE.md)
+§6.
+
+## Docs map
+
+| File | Contents |
+|---|---|
+| [README.md](README.md) | Burmese user guide (full) |
+| [GUI_GUIDE.md](GUI_GUIDE.md) | Burmese step-by-step Web GUI guide |
+| [MODELS_USAGE.md](MODELS_USAGE.md) | Every AI model → where/how used, runtime, defaults, licenses |
+| [MODELS.md](MODELS.md) | Model download/install runbook + env overrides |
+| [PROJECT_STATE.md](PROJECT_STATE.md) | Architecture, file map, invariants, recent changes, agent handoff |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute, add models, run tests |
+| [SECURITY.md](SECURITY.md) | Security notes and vulnerability reporting |

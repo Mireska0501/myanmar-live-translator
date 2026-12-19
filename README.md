@@ -1,5 +1,9 @@
 # Live subtitle — English ⇄ မြန်မာ
 
+**English:** [README.en.md](README.en.md) · **License:** [MIT](LICENSE) · **GUI guide:** [GUI_GUIDE.md](GUI_GUIDE.md) · **Models:** [MODELS_USAGE.md](MODELS_USAGE.md) · [MODELS.md](MODELS.md) · **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md) · **Security:** [SECURITY.md](SECURITY.md)
+
+**English:** [README.en.md](README.en.md) · **License:** [MIT](LICENSE) · **GUI guide:** [GUI_GUIDE.md](GUI_GUIDE.md) · **Models:** [MODELS_USAGE.md](MODELS_USAGE.md) · [MODELS.md](MODELS.md) · **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md) · **Security:** [SECURITY.md](SECURITY.md)
+
 ## တစ်ချက်တည်း run (အလွယ်ဆုံး)
 
 ```bash
@@ -82,7 +86,7 @@ brew install --cask blackhole-2ch
 
 ## အသုံးပြုနည်း
 
-**Gradio web UI** (browser ကနေ Start/Stop, live subtitle, options အားလုံး):
+**Gradio web UI** (browser ကနေ Start/Stop, live subtitle, options အားလုံး) — အဆင့်လိုက် အကျဉ်းချုပ် လမ်းညွှန်ချက်ကို **[GUI_GUIDE.md](GUI_GUIDE.md)** မှာ ကြည့်နိုင်ပါတယ်:
 
 ```bash
 ./run.sh --gui
@@ -193,7 +197,7 @@ LAN ထဲက စက်ကနေ `http://<ဒီ-Mac ရဲ့-LAN-IP>:8765/` �
 
 ## AI Models သွင်းနည်း
 
-Model ဖိုင်တွေ (Qwen3-ASR, Howard-0.6B, VoxNexus-MT) ကို repo ထဲ မထည့်ထားပါဘူး။ Fresh machine မှာ အလွယ်တကူ သွင်းဖို့ (AI agent တွေ run ရုံနဲ့ ရအောင်) command အားလုံးကို **[MODELS.md](MODELS.md)** မှာ စုထားပါတယ်။
+Model ဖိုင်တွေ (Qwen3-ASR, Howard-0.6B, VoxNexus-MT, freococo, Raj, Nara SAR, MyanmarTranslator, MyTranslation, Kokoro, Nara Mini …) ကို repo ထဲ မထည့်ထားပါဘူး။ Fresh machine မှာ အလွယ်တကူ သွင်းဖို့ (AI agent တွေ run ရုံနဲ့ ရအောင်) command အားလုံးကို **[MODELS.md](MODELS.md)** မှာ စုထားပြီး၊ model တစ်ခုချင်းစီကို **ဘယ် mode / ဘယ် pipeline အဆင့် / ဘယ် code ဖိုင်**မှာ သုံးထားသလဲကို **[MODELS_USAGE.md](MODELS_USAGE.md)** မှာ ကြည့်နိုင်ပါတယ်။
 
 ## စမ်းသပ်ချက်
 
