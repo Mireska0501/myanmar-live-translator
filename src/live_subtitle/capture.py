@@ -78,10 +78,23 @@ class SoundDeviceSource(AudioSource):
     def frames(self) -> Iterator[bytes]:
         import sounddevice as sd
 
-        queue_: queue.Queue[bytes] = queue.Queue()
+        # Bounded (~5 s of audio): if the consumer stalls (slow ASR/TTS), drop
+        # the oldest blocks instead of growing the queue in RAM forever.
+        queue_: queue.Queue[bytes] = queue.Queue(maxsize=50)
 
         def callback(indata, frame_count, time_info, status) -> None:
-            queue_.put(bytes(indata))
+            block = bytes(indata)
+            try:
+                queue_.put_nowait(block)
+            except queue.Full:
+                try:
+                    queue_.get_nowait()
+                except queue.Empty:
+                    pass
+                try:
+                    queue_.put_nowait(block)
+                except queue.Full:
+                    pass
 
         with sd.InputStream(
             device=self.device,
@@ -127,3 +140,55 @@ def find_device(name_part: str = "blackhole") -> int | None:
         if name_part.lower() in str(info.get("name", "")).lower():
             return index
     return None
+
+
+VIRTUAL_OUTPUT_KEYWORDS = ("blackhole", "virtual", "loopback", "soundflower", "vb-cable")
+
+
+def virtual_output_devices() -> list[tuple[int, str]]:
+    """(index, name) of output devices that behave as virtual microphones."""
+    result: list[tuple[int, str]] = []
+    for index, info in enumerate(list_devices()):
+        if int(info.get("max_output_channels", 0)) <= 0:
+            continue
+        name = str(info.get("name", "Unknown"))
+        lowered = name.lower()
+        if any(keyword in lowered for keyword in VIRTUAL_OUTPUT_KEYWORDS):
+            result.append((index, name))
+    return result
+
+
+def find_system_audio_input() -> int | None:
+    """Input device carrying system audio: prefer BlackHole 2ch.
+
+    With several BlackHole instances installed (2ch + 16ch) the loopback that
+    the Multi-Output Device feeds is normally the 2ch one, so pick that first.
+    """
+    candidates: list[tuple[int, str]] = []
+    for index, info in enumerate(list_devices()):
+        if int(info.get("max_input_channels", 0)) <= 0:
+            continue
+        name = str(info.get("name", ""))
+        if "blackhole" in name.lower():
+            candidates.append((index, name))
+    for index, name in candidates:
+        if "2ch" in name.lower().replace(" ", ""):
+            return index
+    return candidates[0][0] if candidates else None
+
+
+def find_virtual_output(exclude: int | None = None) -> int | None:
+    """Virtual output device index, optionally skipping ``exclude``.
+
+    Prefers BlackHole 2ch when available (the classic virtual mic), otherwise
+    any other virtual device (e.g. BlackHole 16ch).
+    """
+    devices = [
+        (index, name)
+        for index, name in virtual_output_devices()
+        if exclude is None or index != exclude
+    ]
+    for index, name in devices:
+        if "2ch" in name.lower().replace(" ", ""):
+            return index
+    return devices[0][0] if devices else None

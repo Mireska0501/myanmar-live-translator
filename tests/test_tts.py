@@ -1,3 +1,4 @@
+import threading
 import time
 
 import numpy as np
@@ -131,3 +132,228 @@ def test_local_speaker_sink_keeps_one_stream_and_resamples(monkeypatch):
     assert stream.kwargs["latency"] == "high"
     assert stream.started and stream.closed
     assert sum(len(w) for w in stream.writes) == 9600  # 2 chunks * 2400 samples * 2 bytes
+
+
+def test_local_speaker_sink_close_waits_for_queued_audio(monkeypatch):
+    created = []
+
+    class SlowStream:
+        def __init__(self, **kwargs):
+            self.kwargs = kwargs
+            self.writes = []
+            self.closed_while_writing = False
+            self.closed = False
+            self._writing = False
+
+        def start(self):
+            pass
+
+        def write(self, data):
+            self._writing = True
+            time.sleep(0.15)
+            self.writes.append(data)
+            self._writing = False
+
+        def stop(self):
+            pass
+
+        def close(self):
+            self.closed_while_writing = self._writing
+            self.closed = True
+
+    def fake_stream(**kwargs):
+        stream = SlowStream(**kwargs)
+        created.append(stream)
+        return stream
+
+    monkeypatch.setattr(
+        sounddevice, "query_devices", lambda device, kind: {"default_samplerate": 48_000}
+    )
+    monkeypatch.setattr(sounddevice, "OutputStream", fake_stream)
+
+    sink = LocalSpeakerSink(device=2, channels=2)
+    chunk = b"\x00\x20" * 1200
+    sink.write(chunk, 24_000)
+    sink.write(chunk, 24_000)
+    sink.close()  # must block until both chunks were written
+
+    stream = created[0]
+    assert not stream.closed_while_writing
+    assert stream.closed
+    assert len(stream.writes) == 2
+    assert stream.writes[0].shape == (2400, 2)  # stereo frames, not raw bytes
+
+
+def test_local_speaker_sink_close_without_drain_aborts_playback(monkeypatch):
+    created = []
+
+    class BlockingStream:
+        def __init__(self, **kwargs):
+            self.aborted = False
+            self.closed = False
+            self.release = threading.Event()
+            self.writing = False
+
+        def start(self):
+            pass
+
+        def write(self, data):
+            self.writing = True
+            self.release.wait(5)  # a long sentence is still playing
+
+        def abort(self):
+            self.aborted = True
+            self.release.set()
+
+        def stop(self):
+            pass
+
+        def close(self):
+            self.closed = True
+
+    def fake_stream(**kwargs):
+        stream = BlockingStream(**kwargs)
+        created.append(stream)
+        return stream
+
+    monkeypatch.setattr(
+        sounddevice, "query_devices", lambda device, kind: {"default_samplerate": 48_000}
+    )
+    monkeypatch.setattr(sounddevice, "OutputStream", fake_stream)
+
+    sink = LocalSpeakerSink(device=2, channels=2)
+    chunk = b"\x00\x20" * 1200
+    sink.write(chunk, 24_000)
+    sink.write(chunk, 24_000)
+    deadline = time.time() + 2
+    while time.time() < deadline and not created[0].writing:
+        time.sleep(0.01)
+    started = time.time()
+    sink.close(drain=False)
+    assert time.time() - started < 0.5
+    assert created[0].aborted
+    assert created[0].closed
+
+
+def test_howard_float_speaker_yields_float32_samples():
+    from live_subtitle.tts import HowardFloatSpeaker
+
+    class FakeHoward:
+        def __init__(self):
+            self.loaded = False
+
+        def load(self):
+            self.loaded = True
+            return self
+
+        def synthesize_stream(self, text):
+            yield np.array([16384, -16384], dtype="<i2").tobytes(), 24000
+
+    fake = FakeHoward()
+    speaker = HowardFloatSpeaker(fake)
+    speaker.load()
+    assert fake.loaded
+    chunks = list(speaker.synthesize_stream("Hello."))
+    assert len(chunks) == 1
+    audio, rate = chunks[0]
+    assert rate == 24000
+    assert audio.dtype == np.float32
+    assert audio.tolist() == [0.5, -0.5]
+
+
+def test_local_speaker_sink_drops_oldest_when_backlog_exceeds_limit(monkeypatch):
+    created = []
+    release = threading.Event()
+
+    class BlockingStream:
+        def __init__(self, **kwargs):
+            self.writes = 0
+            self.writing = False
+
+        def start(self):
+            pass
+
+        def write(self, data):
+            self.writing = True
+            release.wait(5)
+            self.writes += 1
+
+        def stop(self):
+            pass
+
+        def close(self):
+            pass
+
+    def fake_stream(**kwargs):
+        stream = BlockingStream(**kwargs)
+        created.append(stream)
+        return stream
+
+    monkeypatch.setattr(
+        sounddevice, "query_devices", lambda device, kind: {"default_samplerate": 24_000}
+    )
+    monkeypatch.setattr(sounddevice, "OutputStream", fake_stream)
+
+    sink = LocalSpeakerSink(device=2, channels=1)
+    sink.MAX_BACKLOG_SEC = 0.1
+    chunk = b"\x00\x20" * 1200  # 0.05 s at 24 kHz
+    sink.write(chunk, 24_000)
+    deadline = time.time() + 2
+    while time.time() < deadline and not created[0].writing:
+        time.sleep(0.01)
+    assert created[0].writing
+    for _ in range(10):
+        sink.write(chunk, 24_000)
+    release.set()
+    sink.close()
+    # 1 in-flight chunk + at most 2 queued (0.1 s backlog), not all 11.
+    assert 1 <= created[0].writes <= 3
+
+
+def test_local_speaker_sink_drops_oldest_when_backlog_exceeds_limit(monkeypatch):
+    created = []
+    release = threading.Event()
+
+    class BlockingStream:
+        def __init__(self, **kwargs):
+            self.writes = 0
+            self.writing = False
+
+        def start(self):
+            pass
+
+        def write(self, data):
+            self.writing = True
+            release.wait(5)
+            self.writes += 1
+
+        def stop(self):
+            pass
+
+        def close(self):
+            pass
+
+    def fake_stream(**kwargs):
+        stream = BlockingStream(**kwargs)
+        created.append(stream)
+        return stream
+
+    monkeypatch.setattr(
+        sounddevice, "query_devices", lambda device, kind: {"default_samplerate": 24_000}
+    )
+    monkeypatch.setattr(sounddevice, "OutputStream", fake_stream)
+
+    sink = LocalSpeakerSink(device=2, channels=1)
+    sink.MAX_BACKLOG_SEC = 0.1
+    chunk = b"\x00\x20" * 1200  # 0.05 s at 24 kHz
+    sink.write(chunk, 24_000)
+    deadline = time.time() + 2
+    while time.time() < deadline and not created[0].writing:
+        time.sleep(0.01)
+    assert created[0].writing
+    for _ in range(10):
+        sink.write(chunk, 24_000)
+    release.set()
+    sink.close()
+    # 1 in-flight chunk + at most 2 queued (0.1 s backlog), not all 11.
+    assert 1 <= created[0].writes <= 3

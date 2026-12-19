@@ -79,6 +79,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private var englishFont: NSFont!
     private var burmeseFont: NSFont!
+    private var englishBigFont: NSFont!
+    private var burmeseSmallFont: NSFont!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let frame = NSRect(x: 120, y: 120, width: minWidth, height: minHeight)
@@ -106,25 +108,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         container.layer?.masksToBounds = true
 
         englishFont = NSFont.systemFont(ofSize: 15, weight: .regular)
+        englishBigFont = NSFont.systemFont(ofSize: 30, weight: .medium)
         let fontName = ProcessInfo.processInfo.environment["SUBTITLE_FONT"] ?? "Myanmar Sans Pro"
         burmeseFont = NSFont(name: fontName, size: 32) ?? NSFont.systemFont(ofSize: 32)
+        burmeseSmallFont = NSFont(name: fontName, size: 16) ?? NSFont.systemFont(ofSize: 16)
 
         englishView = SubtitleTextView(frame: .zero)
         burmeseView = SubtitleTextView(frame: .zero)
         container.addSubview(englishView)
         container.addSubview(burmeseView)
         window.contentView = container
-        relayout(english: "", burmese: "")
+        relayout(english: "", burmese: "", primaryEnglish: false)
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
 
         DispatchQueue.global(qos: .userInitiated).async {
             while let line = readLine(strippingNewline: true) {
-                let parts = line.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: false)
+                let parts = line.split(separator: "\t", maxSplits: 2, omittingEmptySubsequences: false)
                 let english = parts.isEmpty ? "" : String(parts[0])
                 let burmese = parts.count > 1 ? String(parts[1]) : ""
+                // Third field: "en" = English is the primary (big, top) language
+                // (MY->EN mode); otherwise Burmese is primary (EN->MY mode).
+                let primaryEnglish = parts.count > 2 && String(parts[2]) == "en"
                 DispatchQueue.main.async {
-                    self.relayout(english: english, burmese: burmese)
+                    self.relayout(english: english, burmese: burmese, primaryEnglish: primaryEnglish)
                     self.window.orderFrontRegardless()
                 }
             }
@@ -167,14 +174,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Resize the window and text views to fit the current text (bottom edge fixed, centered).
-    private func relayout(english: String, burmese: String) {
+    private func relayout(english: String, burmese: String, primaryEnglish: Bool) {
         let old = window.frame
         let screen = window.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? old
         let limitWidth = max(minWidth, min(maxWidth, screen.width - 32))
         let contentMax = limitWidth - hPad * 2
 
-        let englishAttr = attributed(english, font: englishFont, color: .lightGray)
-        let burmeseAttr = attributed(burmese, font: burmeseFont, color: .white)
+        // Primary language is big white; the other is small and dimmed.
+        let englishAttr = attributed(
+            english,
+            font: primaryEnglish ? englishBigFont : englishFont,
+            color: primaryEnglish ? .white : .lightGray
+        )
+        let burmeseAttr = attributed(
+            burmese,
+            font: primaryEnglish ? burmeseSmallFont : burmeseFont,
+            color: primaryEnglish ? .lightGray : .white
+        )
         let englishSize = measure(englishAttr, contentMax: contentMax)
         let burmeseSize = measure(burmeseAttr, contentMax: contentMax)
 

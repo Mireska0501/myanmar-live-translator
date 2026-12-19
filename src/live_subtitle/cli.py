@@ -11,7 +11,7 @@ from .capture import (
     AudioSource,
     SoundDeviceSource,
     WavFileSource,
-    find_device,
+    find_system_audio_input,
     list_devices,
 )
 from .dedup import dedup_text
@@ -73,6 +73,16 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="open the Gradio web UI (start/stop, live subtitles, options)",
     )
+    parser.add_argument(
+        "--direction",
+        choices=["en2my", "my2en"],
+        default="en2my",
+        help="en2my: system audio -> Burmese subtitles; my2en: mic/system audio Burmese -> English voice -> virtual mic",
+    )
+    parser.add_argument(
+        "--virtual-device",
+        help="MY->EN output virtual device (name fragment or index); default auto BlackHole",
+    )
     return parser
 
 
@@ -87,7 +97,7 @@ def _resolve_source(args: argparse.Namespace) -> AudioSource:
             int(args.device) if args.device.isdigit() else _device_by_name(args.device)
         )
     elif args.source in {"auto", "blackhole"}:
-        device = find_device("blackhole")
+        device = find_system_audio_input()
         if device is None and args.source == "blackhole":
             raise SystemExit(
                 "BlackHole input device not found. Install it with: brew install --cask blackhole-2ch"
@@ -106,6 +116,15 @@ def _device_by_name(name_part: str) -> int | None:
     raise SystemExit(f"No input device matching {name_part!r}")
 
 
+def _output_device_by_name(name_part: str) -> int | None:
+    for index, info in enumerate(list_devices()):
+        if int(info.get("max_output_channels", 0)) <= 0:
+            continue
+        if name_part.lower() in str(info.get("name", "")).lower():
+            return index
+    raise SystemExit(f"No output device matching {name_part!r}")
+
+
 def _emit_line(line: str) -> None:
     print(line, flush=True)
 
@@ -120,6 +139,9 @@ def run(
     window: Any | None = None,
     stream_worker: Any | None = None,
     should_stop: Callable[[], bool] | None = None,
+    source_code: str = "EN",
+    target_code: str = "MY",
+    speak_source: bool = False,
 ) -> None:
     previous = ""
     for pcm in source.frames():
@@ -129,7 +151,16 @@ def run(
             on_level(pcm_rms(pcm))
         for chunk in chunker.feed(pcm):
             previous = _handle_chunk(
-                chunk, transcriber, emit, previous, translator, window, stream_worker
+                chunk,
+                transcriber,
+                emit,
+                previous,
+                translator,
+                window,
+                stream_worker,
+                source_code=source_code,
+                target_code=target_code,
+                speak_source=speak_source,
             )
     for chunk in chunker.flush():
         previous = _handle_chunk(
@@ -140,6 +171,9 @@ def run(
             translator=translator,
             window=window,
             stream_worker=stream_worker,
+            source_code=source_code,
+            target_code=target_code,
+            speak_source=speak_source,
         )
 
 
@@ -151,6 +185,9 @@ def _handle_chunk(
     translator: Any | None = None,
     window: Any | None = None,
     stream_worker: Any | None = None,
+    source_code: str = "EN",
+    target_code: str = "MY",
+    speak_source: bool = False,
 ) -> str:
     text = dedup_text(previous, transcriber.transcribe(chunk))
     if not text:
@@ -159,21 +196,159 @@ def _handle_chunk(
     if stream_worker is not None:
         stream_worker.warm()
     stamp = time.strftime("%H:%M:%S")
-    emit(f"[{stamp}] EN: {text}")
+    emit(f"[{stamp}] {source_code}: {text}")
     translated = ""
     if translator is not None:
         try:
             translated = translator.translate(text)
             if translated:
-                translated = warm_burmese(translated)
-                emit(f"[{stamp}] MY: {translated}")
+                if str(target_code).upper() == "MY":
+                    translated = warm_burmese(translated)
+                emit(f"[{stamp}] {target_code}: {translated}")
         except Exception as exc:
             emit(f"[{stamp}] translation error: {exc}")
+    elif speak_source:
+        # Same-language run: no translator, TTS speaks the transcript itself.
+        translated = text
     if window is not None:
         window.show(text, translated)
     if stream_worker is not None and translated:
-        stream_worker.submit(translated)
+        stream_worker.submit(translated, text if translator is not None else "")
     return f"{previous} {text}".strip()
+
+
+def _main_my2en(args: argparse.Namespace) -> int:
+    """Burmese speech (mic or system audio) -> English voice into a virtual mic / stream."""
+    from .capture import find_virtual_output, virtual_output_devices
+    from .kokoro import KokoroSpeaker
+    from .my_asr import make_my_asr
+    from .my_pipeline import run_my_to_en
+    from .my_translator import make_my_translator
+    from .tts import LocalSpeakerSink
+
+    translate = not args.english_only
+    input_device: int | None = None
+    if args.source == "file":
+        if not args.file:
+            raise SystemExit("--source file requires --file PATH")
+        source: AudioSource = WavFileSource(args.file)
+    elif args.source in ("auto", "blackhole"):
+        if args.device:
+            input_device = (
+                int(args.device) if args.device.isdigit() else _device_by_name(args.device)
+            )
+        else:
+            input_device = find_system_audio_input()
+        if input_device is None:
+            if args.source == "blackhole":
+                raise SystemExit(
+                    "BlackHole input device not found. Install it with: brew install --cask blackhole-2ch"
+                )
+        source = SoundDeviceSource(device=input_device)
+    else:
+        device: int | None = None
+        if args.device:
+            device = int(args.device) if args.device.isdigit() else _device_by_name(args.device)
+        source = SoundDeviceSource(device=device)
+
+    virtual_mic: int | None = None
+    if translate:
+        if args.virtual_device:
+            if args.virtual_device.isdigit():
+                virtual_mic = int(args.virtual_device)
+            else:
+                virtual_mic = _output_device_by_name(args.virtual_device)
+        elif input_device is not None:
+            # System audio input occupies one BlackHole; the English voice must
+            # go to a different virtual output device.
+            virtual_mic = find_virtual_output(exclude=input_device)
+        else:
+            virtual_mic = find_virtual_output()
+        if virtual_mic is None:
+            if input_device is not None:
+                names = ", ".join(f"{index}: {name}" for index, name in virtual_output_devices())
+                raise SystemExit(
+                    "System audio input needs a separate virtual mic output device "
+                    f"(found only: {names or 'none'}). Install another one, e.g. "
+                    "`brew install --cask blackhole-16ch`, and pass --virtual-device."
+                )
+            raise SystemExit(
+                "BlackHole 2ch output device not found. Install it with: brew install --cask blackhole-2ch"
+            )
+        if input_device is not None and virtual_mic == input_device:
+            raise SystemExit(
+                "System audio input and virtual mic output cannot be the same device. "
+                "Install a second virtual device (`brew install --cask blackhole-16ch`) "
+                "and pass --virtual-device, or use --source mic."
+            )
+    asr = make_my_asr()
+    translator: Any | None = None
+    tts: Any | None = None
+    sink: Any | None = None
+    hub: Any | None = None
+    server: Any | None = None
+    if translate:
+        translator = make_my_translator()
+        translator.load()
+        tts = KokoroSpeaker()
+        sink = LocalSpeakerSink(device=virtual_mic, channels=2)
+    if args.web:
+        hub = StreamHub(mode="my2en")
+        server = start_server(
+            hub,
+            host=args.web_host,
+            port=args.web_port,
+            speed=args.tts_speed,
+            mode="my2en",
+        )
+        print(
+            f"Web audio: http://{args.web_host}:{args.web_port}/ "
+            f"(English audio stream; MP3 fallback: /stream)",
+            flush=True,
+        )
+    window: Any | None = None
+    if not args.no_window:
+        try:
+            window = SubtitleWindow(font=args.font, primary="en" if translate else "my")
+            window.start()
+        except SubtitleWindowError as exc:
+            print(f"Subtitle window unavailable: {exc}", flush=True)
+            window = None
+    print(
+        "MY → EN listening (mic/system audio -> ASR (freococo / Raj) -> translator (VoxNexus / MyanmarTranslator / MyTranslation-300M) "
+        "-> Kokoro am_liam -> output device / stream). Press Ctrl+C to stop.",
+        flush=True,
+    )
+    try:
+        run_my_to_en(
+            source,
+            asr,
+            translator,
+            tts,
+            sink,
+            emit=_emit_line,
+            window=window,
+            hub=hub,
+            translate=translate,
+        )
+    except KeyboardInterrupt:
+        print("\nStopped.")
+    finally:
+        asr.close()
+        if translator is not None:
+            translator.close()
+        if tts is not None:
+            tts.close()
+        if sink is not None:
+            sink.close()
+        if window is not None:
+            window.close()
+        if hub is not None:
+            hub.close()
+        if server is not None:
+            server.shutdown()
+            server.server_close()
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -186,6 +361,8 @@ def main(argv: list[str] | None = None) -> int:
         for index, info in enumerate(list_devices()):
             print(f"{index}: {info.get('name')}  in={info.get('max_input_channels')}")
         return 0
+    if args.direction == "my2en":
+        return _main_my2en(args)
 
     source = _resolve_source(args)
     chunker = UtteranceChunker(

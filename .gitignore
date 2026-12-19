@@ -8,3 +8,4 @@ __pycache__/
 *.wav
 *.aiff
 .DS_Store
+raj-0.6b-gguf/

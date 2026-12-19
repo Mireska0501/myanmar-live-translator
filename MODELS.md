@@ -10,9 +10,15 @@
 | မြန်မာအသံ (TTS) | `aungzaythant/Howard-0.6B` (`mlx/*` + `assets/voice-reference.wav`) | https://huggingface.co/aungzaythant/Howard-0.6B | `../.cache/models/mlx/` + `../.cache/models/assets/voice-reference.wav` | ~1.9 GB | Apache-2.0 |
 | English → မြန်မာ ဘာသာပြန် | `voxnexusai/VoxNexus-MT-0.6B-GGUF` → `VoxNexus-MT-0.6B-Q4_0.gguf` | https://huggingface.co/voxnexusai/VoxNexus-MT-0.6B-GGUF (**gated**) | `../.cache/models/VoxNexus-MT-0.6B-Q4_0.gguf` | ~346 MB | VoxNexus Community License 1.0 + Gemma terms |
 | ဘာသာပြန် engine (CLI) | `voxnexus-mt.cpp` → `voxnexus-mt-cli` | https://github.com/VoxNexusAI/voxnexus-mt.cpp | `../third_party/voxnexus-mt.cpp/build/bin/voxnexus-mt-cli` | source+build ~255 MB | MIT (repo ရဲ့ license ကြည့်ပါ) |
+| MY→EN ASR | `aungzaythant/Raj-0.6B` (`mlx/*`) | https://huggingface.co/aungzaythant/Raj-0.6B | `../.cache/models/raj-0.6b-mlx/mlx/` | ~1.02 GB | — (model card ကြည့်ပါ) |
+| MY→EN ဘာသာပြန် | `freococo/MyanmarTranslator-210M-Pro` | https://huggingface.co/freococo/MyanmarTranslator-210M-Pro | `../.cache/models/myanmar-translator-210m/` | ~424 MB | — (model card ကြည့်ပါ) |
+| MY→EN English TTS | `mlx-community/Kokoro-82M-4bit` + `voices/am_liam.safetensors` | https://huggingface.co/hexgrad/Kokoro-82M | `../.cache/models/kokoro-82m/` | ~283 MB | Apache-2.0 |
+| Customize Models — ဘာသာပြန် အသစ် (EN ↔ MY) | `freococo/MyTranslation_300M_Base` (root files ပဲ: `model.safetensors`, `tokenizer.model`, `config.json`, `modeling_mytranslation.py`, `configuration_mytranslation.py`, …) | https://huggingface.co/freococo/MyTranslation_300M_Base | `../.cache/models/mytranslation-300m/` | ~600 MB | — (model card ကြည့်ပါ) |
+| Customize Models — TTS အသစ် (မြန်မာ + English, voice `shoon`) | `YeeNyunn/nara-mini-v1` (`onnx/shoon/*`, `frontend/*`, `config.json`, `synthesize.py` — voice တစ်မျိုးပဲ သုံးတယ်) | https://huggingface.co/YeeNyunn/nara-mini-v1 | `../.cache/models/nara-mini-v1/` | ~190 MB (shoon only) | Apache-2.0 |
+
+MY→EN အတွက် ထပ်လိုတဲ့ Python packages (parent venv): `mlx-qwen3-asr==0.4.4`, `torch` (MPS), `misaki`, `num2words`, `spacy` + `en_core_web_sm`, `phonemizer-fork`, `espeakng-loader`, `onnxruntime` (Nara TTS)။ (ဒါတွေကို `pip install torch mlx-qwen3-asr==0.4.4 misaki num2words spacy phonemizer-fork espeakng-loader onnxruntime` နဲ့ ထည့်ပါ; `misaki[en]` က py3.13 မှာ build fail ဖြစ်တယ်။)
 
 > `Qwen3-ForcedAligner-0.6B` က ဒီ project မှာ **မသုံးဘူး** (ymdub ဟောင်းအတွက်ပဲ) — မဒေါင်းပါနဲ့။
-> `YeeNyunn/nara-mini-v1` (shoon) ကိုလည်း **မသုံးတော့ဘူး** — မဒေါင်းပါနဲ့။
 
 **လိုအပ်ချက်**: macOS 13.5+ Apple Silicon (arm64), RAM 16 GB အကြံပြု, disk လွတ် ~6 GB, Python 3.11+, `swiftc` (Xcode CLT), `git`, `ffmpeg` (Homebrew), Hugging Face account (gated VoxNexus အတွက်)။
 
@@ -90,6 +96,32 @@ mkdir -p "$HF_HOME" "$WORKSPACE/.cache/models"
   --include "mlx/*" --include "assets/voice-reference.wav" \
   --local-dir "$WORKSPACE/.cache/models"
 
+# 4d) MY→EN models (optional — --direction my2en)
+# freococo/myanmar_asr (~95 MB, Apache-2.0) — default MY→EN ASR (temporary, 2026-12-18)
+../.venv/bin/hf download freococo/myanmar_asr \
+  --local-dir "$WORKSPACE/.cache/models/myanmar-asr-freococo"
+# Raj-0.6B MLX — fallback (`MY_ASR=raj`)
+../.venv/bin/hf download aungzaythant/Raj-0.6B --include "mlx/*" \
+  --local-dir "$WORKSPACE/.cache/models/raj-0.6b-mlx"
+../.venv/bin/hf download freococo/MyanmarTranslator-210M-Pro \
+  --local-dir "$WORKSPACE/.cache/models/myanmar-translator-210m"
+../.venv/bin/hf download mlx-community/Kokoro-82M-4bit \
+  --local-dir "$WORKSPACE/.cache/models/kokoro-82m"
+../.venv/bin/hf download hexgrad/Kokoro-82M voices/am_liam.safetensors \
+  --local-dir "$WORKSPACE/.cache/models/kokoro-82m"
+
+# 4e) Customize Models — အသစ် (optional)
+# MyTranslation-300M-Base (EN <-> MY translator, ~600 MB) — root files ပဲ
+../.venv/bin/hf download freococo/MyTranslation_300M_Base \
+  config.json configuration_mytranslation.py generation_config.json model.safetensors \
+  modeling_mytranslation.py special_tokens_map.json tokenizer.model tokenizer_config.json \
+  --local-dir "$WORKSPACE/.cache/models/mytranslation-300m"
+# Nara Mini v1 TTS — voice shoon တစ်မျိုးပဲ (ONNX CPU, ~190 MB)
+../.venv/bin/hf download YeeNyunn/nara-mini-v1 \
+  README.md LICENSE NOTICE config.json inference_config.json requirements.txt synthesize.py \
+  "frontend/*" "onnx/shoon/*" \
+  --local-dir "$WORKSPACE/.cache/models/nara-mini-v1"
+
 # 4c) VoxNexus-MT GGUF (~346 MB) — GATED
 #   (၁) Browser မှာ https://huggingface.co/voxnexusai/VoxNexus-MT-0.6B-GGUF ဖွင့်ပြီး license လက်ခံ (user ကိုယ်တိုင် လုပ်ရမယ်)
 #   (၂) login: ../.venv/bin/hf auth login   (token ထည့်)
@@ -151,6 +183,10 @@ Model တွေကို အခြားနေရာမှာ ထားချင
 | `HOWARD_REF_WAV` | `../.cache/models/assets/voice-reference.wav` |
 | `VOXNEXUS_MODEL` | `../.cache/models/VoxNexus-MT-0.6B-Q4_0.gguf` |
 | `VOXNEXUS_CLI` | `../third_party/voxnexus-mt.cpp/build/bin/voxnexus-mt-cli` |
+| (MY→EN) freococo/myanmar_asr (default) | `../.cache/models/myanmar-asr-freococo` (`FREOCOCO_ASR_MODEL`) |
+| (MY→EN) Raj model (`MY_ASR=raj`) | `../.cache/models/raj-0.6b-mlx/mlx` (class attr `RajStreamingASR.DEFAULT_MODEL`) |
+| (MY→EN) Translator model | `../.cache/models/myanmar-translator-210m` (`MyanmarTranslator.DEFAULT_MODEL`); `MY_TRANSLATOR_DEVICE`, `MY_TRANSLATOR_DTYPE` |
+| (MY→EN) Kokoro model | `../.cache/models/kokoro-82m` (`KokoroSpeaker.DEFAULT_MODEL`, voice `am_liam`) |
 
 CLI flag `--model`, `--vox-model`, `--vox-cli` နဲ့လည်း override လုပ်နိုင်တယ်။
 
@@ -161,7 +197,9 @@ CLI flag `--model`, `--vox-model`, `--vox-cli` နဲ့လည်း override �
 - **`Howard weights not found`** / **`Reference voice not found`** → Step 4b မလုပ်ရသေးဘူး (သို့ `HOWARD_MODEL`/`HOWARD_REF_WAV` မှား)။
 - **`Tokenizer not loaded`** → ASR နဲ့ TTS ကို တစ်ပြိုင်တည်း load လုပ်ရင် ဖြစ်တတ်တယ်။ Code က `stream_worker.warm()` ကို ပထမ ASR ပြီးမှ ခေါ်ထားတယ် — အဲဒီအစီအစဉ်ကို မပြောင်းပါနဲ့။
 - **Subtitle window မပေါ်** → `swiftc` ရှိရမယ် (Xcode CLT); `.cache/bin/SubtitleWindow` ကို `ui.ensure_binary()` က auto compile လုပ်တယ်။
-- **Disk/RAM** → model စုစုပေါင်း ~3.3 GB + engine build ~255 MB + venv; RAM 16 GB အကြံပြု (8 GB က Howard + ASR တွဲဖို့ တင်းကျပ်တယ်)။
+- **Disk/RAM** → EN→MY model စုစုပေါင်း ~3.3 GB + engine build ~255 MB + venv; MY→EN model စုစုပေါင်း ~1.7 GB (Raj 1.02 GB + Translator 424 MB + Kokoro 283 MB) — နှစ်ခုကို တစ်ပြိုင်တည်း မတင်ဘူး (direction အလိုက် သီးခြား)။ RAM 16 GB အကြံပြု (8 GB က Howard + ASR တွဲဖို့ တင်းကျပ်တယ်)။
+- **MY→EN: BlackHole ကနေ အသံ မထွက် / `PortAudio -9986`** → BlackHole 2ch ကို တစ် process ထဲမှာ input+output တွဲဖွင့်ရင် `-10863` တက်တယ် (capture ကို သီးခြား process/device နဲ့ စမ်းပါ)။ OutputStream ကို audio အကုန် write ပြီးမှ ပိတ်ရမယ် (`LocalSpeakerSink.close()` က pump thread ကို join() လုပ်တယ်)။
+- **MY→EN: System audio source သုံးချင်ရင်** → `brew install --cask blackhole-16ch` (admin password) နဲ့ BlackHole 16ch ထပ်တင်ပါ; input = BlackHole 2ch, output = BlackHole 16ch (device တစ်ခုတည်း input/output နှစ်ခုလုံး မရပါ)။
 
 ## ၆။ Repo မှာ ဘာတွေ မတင်ရ
 

@@ -17,23 +17,42 @@ PAGE = """<!doctype html>
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Burmese audio</title>
 <style>html,body{margin:0;height:100%;background:#111;color:#fff;font:18px system-ui;overflow:hidden}
-#subtitle{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;
-padding:5vh 5vw;box-sizing:border-box;text-align:center;
-font-family:"Myanmar Sans Pro",system-ui,sans-serif;font-size:34px;font-weight:500;line-height:1.55;
-color:#fff;text-shadow:0 2px 8px #000;pointer-events:none;white-space:pre-wrap;overflow-wrap:anywhere}
+#subtitle{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;
+justify-content:center;gap:10px;padding:5vh 5vw;box-sizing:border-box;text-align:center;
+pointer-events:none}
+#sub-english{font-family:system-ui,sans-serif;font-size:16px;font-weight:500;line-height:1.4;
+color:#ffd54a;text-shadow:0 2px 6px #000;white-space:pre-wrap;overflow-wrap:anywhere}
+#sub-burmese{font-family:"Myanmar Sans Pro",system-ui,sans-serif;font-size:30px;font-weight:500;line-height:1.55;
+color:#fff;text-shadow:0 2px 8px #000;white-space:pre-wrap;overflow-wrap:anywhere}
+body.mode-my2en #sub-english{font-size:30px;line-height:1.55;color:#fff;text-shadow:0 2px 8px #000}
+body.mode-my2en #sub-burmese{font-size:16px;line-height:1.4;color:#ffd54a;text-shadow:0 2px 6px #000}
 #controls{position:fixed;left:0;right:0;bottom:20px;display:flex;flex-direction:column;
 align-items:center;gap:8px;z-index:2}
 #status{color:#9c9;font-size:14px;min-height:18px;opacity:.8;text-align:center}
 #reconnect{position:fixed;top:12px;right:12px;z-index:3;padding:8px 12px;border-radius:9px;
 border:1px solid #555;background:rgba(34,34,34,.75);color:#ddd;font-size:13px;cursor:pointer;opacity:.7}</style></head>
-<body><div id="subtitle"></div>
+<body class="mode-__MODE__"><div id="subtitle"><div id="sub-english"></div><div id="sub-burmese"></div></div>
 <button id="reconnect" title="Restart audio connection">↻ Restart connection</button>
 <div id="controls"><div id="status"></div></div>
 <script>
 const SR = 24000;
 const statusEl = document.getElementById('status');
-const subtitleEl = document.getElementById('subtitle');
+const subEnglish = document.getElementById('sub-english');
+const subBurmese = document.getElementById('sub-burmese');
 let ctx = null, at = 0, running = false, retryTimer = null, generation = 0, streamAbort = null;
+let pendingSources = [];
+const MAX_BACKLOG_SEC = 4;
+
+function dropBacklog(audio) {
+  // TTS produced far more audio than realtime playback: stop the queued
+  // nodes so the browser does not hold minutes of scheduled audio in RAM.
+  for (const source of pendingSources) {
+    try { source.stop(); } catch (error) {}
+    try { source.disconnect(); } catch (error) {}
+  }
+  pendingSources = [];
+  at = audio.currentTime + 0.03;
+}
 
 async function start(force) {
   if (running && !force) return;
@@ -42,6 +61,7 @@ async function start(force) {
   if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
   if (streamAbort) { try { streamAbort.abort(); } catch (error) {} streamAbort = null; }
   const oldCtx = ctx; ctx = null;
+  pendingSources = [];
   if (oldCtx) { try { await oldCtx.close(); } catch (error) {} }
   running = true;
   statusEl.textContent = '';
@@ -84,6 +104,7 @@ async function start(force) {
         bytes = bytes.slice(0, bytes.length - 1);
       }
       if (!bytes.length) continue;
+      if (at - audio.currentTime > MAX_BACKLOG_SEC) dropBacklog(audio);
       const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
       const count = bytes.length / 2;
       const samples = new Float32Array(count);
@@ -93,6 +114,11 @@ async function start(force) {
       const source = audio.createBufferSource();
       source.buffer = buffer;
       source.connect(audio.destination);
+      source.onended = () => {
+        try { source.disconnect(); } catch (error) {}
+        pendingSources = pendingSources.filter((item) => item !== source);
+      };
+      pendingSources.push(source);
       const startAt = Math.max(at, audio.currentTime + 0.03);
       source.start(startAt);
       at = startAt + buffer.duration;
@@ -186,7 +212,10 @@ async function pollSubtitle() {
     const data = await response.json();
     if (data.seq !== subtitleSeq) {
       subtitleSeq = data.seq;
-      subtitleEl.textContent = data.text || '';
+      const english = data.english || '';
+      subEnglish.textContent = english;
+      subEnglish.style.display = english ? 'block' : 'none';
+      subBurmese.textContent = data.text || '';
     }
   } catch (error) {}
 }
@@ -201,25 +230,35 @@ class StreamHub:
     """Fans out generated PCM chunks to every connected browser."""
 
     def __init__(
-        self, speed: float = 1.0, on_subscribe: Any | None = None
+        self,
+        speed: float = 1.0,
+        on_subscribe: Any | None = None,
+        mode: str = "en2my",
     ) -> None:
         self.subscribers: set[queue.Queue[bytes]] = set()
         self.lock = threading.Lock()
         self.speed = max(0.5, min(2.0, speed))
         self.on_subscribe = on_subscribe
+        self.mode = "my2en" if mode == "my2en" else "en2my"
         self.text = ""
+        self.english = ""
         self.text_seq = 0
         self.closed = False
 
-    def set_text(self, text: str) -> None:
-        """Remember the Burmese sentence TTS is currently speaking."""
+    def set_text(self, text: str, english: str = "") -> None:
+        """Remember the sentence TTS is currently speaking (Burmese + English)."""
         with self.lock:
             self.text = text
+            self.english = english
             self.text_seq += 1
 
     def snapshot_text(self) -> tuple[str, int]:
         with self.lock:
             return self.text, self.text_seq
+
+    def snapshot_subtitle(self) -> dict[str, Any]:
+        with self.lock:
+            return {"text": self.text, "english": self.english, "seq": self.text_seq}
 
     def subscribe(self) -> queue.Queue[bytes]:
         subscriber: queue.Queue[bytes] = queue.Queue(maxsize=20)
@@ -286,11 +325,11 @@ class StreamHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         path = self.path.split("?", 1)[0]
         if path in {"/", "/index.html"}:
-            self._html(PAGE)
+            mode = "my2en" if getattr(self.hub, "mode", "en2my") == "my2en" else "en2my"
+            self._html(PAGE.replace("__MODE__", mode))
             return
         if path == "/subtitle":
-            text, seq = self.hub.snapshot_text()
-            self._json({"text": text, "seq": seq})
+            self._json(self.hub.snapshot_subtitle())
             return
         if path == "/pcm":
             self._pcm_stream()
@@ -456,8 +495,10 @@ def start_server(
     host: str = "0.0.0.0",
     port: int = 8765,
     speed: float = 1.0,
+    mode: str = "en2my",
 ) -> ThreadingHTTPServer:
     hub.speed = max(0.5, min(2.0, speed))
+    hub.mode = "my2en" if mode == "my2en" else "en2my"
     handler = type("BoundHandler", (StreamHandler,), {"hub": hub})
     server = QuietHTTPServer((host, port), handler)
     thread = threading.Thread(target=server.serve_forever, daemon=True, name="audio-stream")
@@ -477,7 +518,7 @@ class StreamTTSWorker:
         self.hub = hub
         self.speaker = speaker
         self.local = local
-        self.queue: queue.Queue[str] = queue.Queue(maxsize=3)
+        self.queue: queue.Queue[tuple[str, str]] = queue.Queue(maxsize=3)
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
 
@@ -501,17 +542,18 @@ class StreamTTSWorker:
             if self._stop.is_set() and self.queue.empty():
                 break
             try:
-                text = self.queue.get(timeout=0.2)
+                item = self.queue.get(timeout=0.2)
             except queue.Empty:
                 continue
+            text, english = item if isinstance(item, tuple) else (item, "")
             try:
                 spoken = False
                 for pcm, rate in self.speaker.synthesize_stream(text):
                     if not spoken:
-                        # First audio chunk of this sentence: show its text on the
-                        # web audio page (the floating overlay stays realtime).
+                        # First audio chunk of this sentence: show its text (and the
+                        # English original above it) on the web audio page.
                         if self.hub is not None:
-                            self.hub.set_text(text)
+                            self.hub.set_text(text, english)
                         spoken = True
                     if self.hub is not None:
                         self.hub.publish(pcm)
@@ -522,18 +564,23 @@ class StreamTTSWorker:
             finally:
                 self.queue.task_done()
 
-    def submit(self, text: str) -> None:
+    def submit(self, text: str, english: str = "") -> None:
         if not text.strip():
             return
         self.start()
         try:
-            self.queue.put_nowait(text)
+            self.queue.put_nowait((text, english))
         except queue.Full:
             pass
 
-    def stop(self, wait: bool = False, timeout: float = 90.0) -> None:
+    def stop(
+        self, wait: bool = False, timeout: float = 90.0, drain: bool = True
+    ) -> None:
         self._stop.set()
         if self.local is not None:
-            self.local.close()
+            try:
+                self.local.close(drain=drain)
+            except TypeError:
+                self.local.close()
         if wait and self._thread is not None:
             self._thread.join(timeout=timeout)

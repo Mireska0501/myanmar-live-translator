@@ -37,8 +37,8 @@ def test_run_emits_english_and_burmese(tmp_path):
         def warm(self) -> None:
             pass
 
-        def submit(self, text: str) -> None:
-            streamed.append(text)
+        def submit(self, text: str, english: str = "") -> None:
+            streamed.append((text, english))
 
     shown = []
 
@@ -65,7 +65,7 @@ def test_run_emits_english_and_burmese(tmp_path):
     assert any("EN: There is a watch kept inside." in line for line in emitted)
     assert any("MY: ထဲမှာ နာရီတစ်လုံး ထားထားတယ်။" in line for line in emitted)
     assert shown == [("There is a watch kept inside.", "ထဲမှာ နာရီတစ်လုံး ထားထားတယ်။")]
-    assert streamed == ["ထဲမှာ နာရီတစ်လုံး ထားထားတယ်။"]
+    assert streamed == [("ထဲမှာ နာရီတစ်လုံး ထားထားတယ်။", "There is a watch kept inside.")]
 
 
 def test_run_warms_written_burmese_before_emit_window_and_tts():
@@ -83,8 +83,8 @@ def test_run_warms_written_burmese_before_emit_window_and_tts():
         def warm(self) -> None:
             pass
 
-        def submit(self, text: str) -> None:
-            streamed.append(text)
+        def submit(self, text: str, english: str = "") -> None:
+            streamed.append((text, english))
 
     shown = []
 
@@ -110,7 +110,7 @@ def test_run_warms_written_burmese_before_emit_window_and_tts():
     )
     assert any("MY: သူ ကျောင်းသွားပါတယ်။" in line for line in emitted)
     assert shown == [("He goes to school.", "သူ ကျောင်းသွားပါတယ်။")]
-    assert streamed == ["သူ ကျောင်းသွားပါတယ်။"]
+    assert streamed == [("သူ ကျောင်းသွားပါတယ်။", "He goes to school.")]
 
 
 def test_run_emits_transcript_lines(tmp_path):

@@ -84,11 +84,16 @@ class LocalSpeakerSink:
     Bluetooth links from underrunning.
     """
 
-    def __init__(self, device: int | None = None) -> None:
+    MAX_BACKLOG_SEC = 20.0
+
+    def __init__(self, device: int | None = None, channels: int = 1) -> None:
         self.device = device
+        self.channels = channels
         self.rate = SAMPLE_RATE
         self._stream: Any | None = None
-        self._queue: queue.Queue[bytes | None] = queue.Queue()
+        self._queue: queue.Queue[tuple[bytes, float] | None] = queue.Queue()
+        self._backlog_sec = 0.0
+        self._backlog_lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._started = False
         self._closed = False
@@ -105,31 +110,36 @@ class LocalSpeakerSink:
             self._stream = sd.OutputStream(
                 device=self.device,
                 samplerate=self.rate,
-                channels=1,
+                channels=self.channels,
                 dtype="int16",
                 latency="high",
             )
-            self._stream.start()
+            stream = self._stream
+            stream.start()
             self._thread = threading.Thread(
-                target=self._pump, daemon=True, name="local-speaker"
+                target=self._pump, args=(stream,), daemon=True, name="local-speaker"
             )
             self._thread.start()
             self._started = True
 
-    def _pump(self) -> None:
+    def _pump(self, stream: Any) -> None:
         while True:
-            chunk = self._queue.get()
-            if chunk is None:
+            item = self._queue.get()
+            if item is None:
                 return
-            stream = self._stream
-            if stream is None:
-                continue
+            chunk, duration = item
+            with self._backlog_lock:
+                self._backlog_sec = max(0.0, self._backlog_sec - duration)
             try:
                 # OutputStream was opened with dtype="int16", so it needs an
                 # int16 array, not raw bytes.
-                stream.write(np.frombuffer(chunk, dtype="<i2"))
+                samples = np.frombuffer(chunk, dtype="<i2")
+                if self.channels > 1:
+                    samples = np.repeat(samples[:, None], self.channels, axis=1)
+                stream.write(samples)
             except Exception as exc:
-                print(f"Speaker playback error: {exc}", flush=True)
+                if not self._closed:
+                    print(f"Speaker playback error: {exc}", flush=True)
 
     def write(self, pcm: bytes, rate: int) -> None:
         if not pcm or self._closed:
@@ -141,9 +151,32 @@ class LocalSpeakerSink:
             return
         if self._closed:
             return
-        self._queue.put(resample_pcm(pcm, rate, self.rate))
+        resampled = resample_pcm(pcm, rate, self.rate)
+        duration = len(resampled) / 2.0 / max(1, self.rate)
+        with self._backlog_lock:
+            # TTS running faster than playback must not build a huge backlog
+            # (memory + audio playing minutes behind): drop the oldest chunks.
+            while (
+                self._backlog_sec + duration > self.MAX_BACKLOG_SEC
+                and not self._queue.empty()
+            ):
+                try:
+                    dropped = self._queue.get_nowait()
+                except queue.Empty:
+                    break
+                if dropped is not None:
+                    self._backlog_sec = max(0.0, self._backlog_sec - dropped[1])
+            self._queue.put((resampled, duration))
+            self._backlog_sec += duration
 
-    def close(self) -> None:
+    def close(self, drain: bool = True) -> None:
+        """Close the output stream.
+
+        ``drain=True`` (default) plays every queued chunk before closing.
+        ``drain=False`` stops immediately: queued audio is discarded and the
+        stream is aborted so a long sentence does not keep playing after the
+        user pressed Stop.
+        """
         with self._lock:
             if self._closed:
                 return
@@ -156,12 +189,37 @@ class LocalSpeakerSink:
             self._thread = None
         if not started:
             return
+        if drain:
+            self._queue.put(None)
+            if thread is not None:
+                # Wait until every queued chunk has been written (stream.write
+                # blocks for the duration of the audio) before closing the stream.
+                thread.join()
+            if stream is not None:
+                try:
+                    stream.stop()
+                    stream.close()
+                except Exception:
+                    pass
+            return
+        # Immediate stop: drop pending chunks and abort the blocking write.
+        while True:
+            try:
+                self._queue.get_nowait()
+            except queue.Empty:
+                break
+        with self._backlog_lock:
+            self._backlog_sec = 0.0
         self._queue.put(None)
-        if thread is not None:
-            thread.join(timeout=2.0)
         if stream is not None:
             try:
-                stream.stop()
+                stream.abort()
+            except Exception:
+                pass
+        if thread is not None:
+            thread.join(timeout=1.0)
+        if stream is not None:
+            try:
                 stream.close()
             except Exception:
                 pass
@@ -292,6 +350,34 @@ class HowardSpeaker:
         ) as stream:
             stream.write(data)
         return data.size / target_rate
+
+
+class HowardFloatSpeaker:
+    """Howard as a float32-array streaming speaker for the MY -> EN pipeline.
+
+    ``run_my_to_en`` expects a TTS with ``synthesize_stream(text)`` yielding
+    ``(float32 mono samples, rate)`` (Kokoro's interface).  This adapter wraps
+    :class:`HowardSpeaker` so the custom-models mode can pick Howard for
+    MY -> EN too (it will read the English text with a Burmese voice).
+    """
+
+    def __init__(self, speaker: HowardSpeaker | None = None) -> None:
+        self.speaker = speaker or HowardSpeaker(device=None)
+
+    def load(self) -> Any:
+        return self.speaker.load()
+
+    def synthesize_stream(self, text: str) -> Any:
+        for pcm, rate in self.speaker.synthesize_stream(text):
+            if not pcm:
+                continue
+            samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768.0
+            if samples.size == 0:
+                continue
+            yield samples, int(rate)
+
+    def close(self) -> None:
+        self.speaker._model = None
 
 
 class TTSWorker:

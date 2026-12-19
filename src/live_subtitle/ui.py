@@ -38,10 +38,16 @@ def _clean(text: str) -> str:
 
 
 class SubtitleWindow:
-    """Sends tab-separated English/Burmese lines to the floating window."""
+    """Sends tab-separated English/Burmese lines to the floating window.
 
-    def __init__(self, font: str = "Myanmar Sans Pro") -> None:
+    ``primary`` selects which language is shown big/white: ``"my"`` (EN->MY,
+    default: English small on top, Burmese big below) or ``"en"`` (MY->EN:
+    English big white on top, Burmese small dimmed below).
+    """
+
+    def __init__(self, font: str = "Myanmar Sans Pro", primary: str = "my") -> None:
         self.font = font
+        self.primary = "en" if primary == "en" else "my"
         self._process: subprocess.Popen[str] | None = None
 
     def start(self) -> None:
@@ -65,7 +71,9 @@ class SubtitleWindow:
             return
         assert self._process.stdin is not None
         try:
-            self._process.stdin.write(f"{_clean(english)}\t{_clean(burmese)}\n")
+            self._process.stdin.write(
+                f"{_clean(english)}\t{_clean(burmese)}\t{self.primary}\n"
+            )
             self._process.stdin.flush()
         except (BrokenPipeError, OSError):
             pass

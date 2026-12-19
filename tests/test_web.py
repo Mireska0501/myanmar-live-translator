@@ -130,11 +130,11 @@ def test_subtitle_endpoint_returns_current_spoken_text():
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/subtitle", timeout=10) as response:
             assert response.headers.get_content_type() == "application/json"
             data = json.loads(response.read().decode("utf-8"))
-        assert data == {"text": "", "seq": 0}
-        hub.set_text("မင်္ဂလာပါ")
+        assert data == {"text": "", "english": "", "seq": 0}
+        hub.set_text("မင်္ဂလာပါ", "Hello")
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/subtitle", timeout=10) as response:
             data = json.loads(response.read().decode("utf-8"))
-        assert data == {"text": "မင်္ဂလာပါ", "seq": 1}
+        assert data == {"text": "မင်္ဂလာပါ", "english": "Hello", "seq": 1}
     finally:
         server.shutdown()
 
@@ -200,8 +200,50 @@ def test_page_autoplays_and_recovers_from_screen_off():
 
 
 def test_page_subtitle_is_centered_on_screen():
-    assert "#subtitle{position:fixed;inset:0;display:flex;align-items:center;justify-content:center" in PAGE
+    assert "#subtitle{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;" in PAGE
+    assert "justify-content:center" in PAGE
     assert "bottom:5vh" not in PAGE
+
+
+def test_page_shows_yellow_english_line_above_burmese():
+    assert 'id="sub-english"' in PAGE
+    assert 'id="sub-burmese"' in PAGE
+    assert "#sub-english{font-family:system-ui,sans-serif;font-size:16px" in PAGE
+    assert "color:#ffd54a" in PAGE
+    assert "font-size:30px" in PAGE
+    assert "data.english" in PAGE
+
+
+def test_page_supports_reversed_my2en_layout():
+    assert "body.mode-my2en #sub-english{font-size:30px" in PAGE
+    assert "body.mode-my2en #sub-burmese{font-size:16px" in PAGE
+    assert '<body class="mode-__MODE__">' in PAGE
+
+
+def test_root_page_uses_hub_mode_body_class():
+    hub = StreamHub(mode="my2en")
+    server = start_server(hub, host="127.0.0.1", port=0, mode="my2en")
+    try:
+        port = server.server_address[1]
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=10) as response:
+            html = response.read().decode("utf-8")
+        assert '<body class="mode-my2en">' in html
+        assert "__MODE__" not in html
+    finally:
+        hub.close()
+        server.shutdown()
+        server.server_close()
+    hub2 = StreamHub()
+    server2 = start_server(hub2, host="127.0.0.1", port=0)
+    try:
+        port = server2.server_address[1]
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=10) as response:
+            html = response.read().decode("utf-8")
+        assert '<body class="mode-en2my">' in html
+    finally:
+        hub2.close()
+        server2.shutdown()
+        server2.server_close()
 
 
 def test_page_has_no_play_button_and_tap_anywhere_starts_audio():
@@ -252,3 +294,15 @@ def test_audio_server_can_rebind_same_port_after_close():
         hub2.close()
         server2.shutdown()
         server2.server_close()
+
+
+def test_page_caps_scheduled_audio_backlog():
+    assert "MAX_BACKLOG_SEC" in PAGE
+    assert "dropBacklog" in PAGE
+    assert "source.onended" in PAGE
+
+
+def test_page_caps_scheduled_audio_backlog():
+    assert "MAX_BACKLOG_SEC" in PAGE
+    assert "dropBacklog" in PAGE
+    assert "source.onended" in PAGE
