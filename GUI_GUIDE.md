@@ -77,12 +77,17 @@ cd live_subtitle
     - **Floating subtitle window** — always-on-top floating subtitle window
       ဖွင့် (Both mode မှာ window နှစ်ခု — EN→MY နဲ့ MY→EN — တစ်ခုနဲ့တစ်ခု
       မထပ်အောင် ရွှေ့ထားတယ်; mouse နဲ့ ဆွဲရွှေ့လို့ရတယ်)။
-    - **🎤 Push-to-talk overlay (MY→EN — ဖိထားမှ ဖမ်း)** — session စတဲ့အခါ
-      ညာဘက်အပေါ်ထောင့်မှာ ခလုတ်လေး ပေါ်လာမယ်; ဖိထားစဉ်ပဲ MY→EN leg က
-      mic ကို နားထောင်ပြီး လွှတ်လိုက်တာနဲ့ ချက်ချင်း English ပြန်ပို့တယ်
-      (pause/settle စောင့်စရာမလို)။ စကားမပြောဘဲ နှိပ်မိရင် ဘာမှ မပို့ဘဲ
-      ပစ်တယ်။ EN→MY leg ကို မထိဘူး။ Checkbox က `.cache/ui_settings.json`
-      မှာ save ဖြစ်တယ်။
+    - **🎤 Push-to-talk overlay (MY→EN / Customize — ဖိထားမှ ဖမ်း)** — default
+      ပိတ်။ ခြစ်ထားပြီး **▶ Start** နှိပ်မှ စတဲ့အခါ ညာဘက်အပေါ်ထောင့်မှာ
+      ခလုတ်လေး ပေါ်လာမယ်; ဖိထားစဉ်ပဲ mic ကို နားထောင်ပြီး လွှတ်လိုက်တာနဲ့
+      ချက်ချင်း ဘာသာပြန်ပို့တယ် (pause/settle စောင့်စရာမလို)။ **MY→EN**
+      leg နဲ့ **Customize Models (Source = Microphone — ဘယ် input/output
+      language မဆို)** တို့မှာ အလုပ်လုပ်တယ်; ပုံမှန် EN→MY mode က မထိဘူး
+      (ဆက်နားထောင်နေတယ်)။ စကားမပြောဘဲ နှိပ်မိရင် ဘာမှ မပို့ဘဲ ပစ်တယ်။
+      Checkbox က `.cache/ui_settings.json` မှာ save ဖြစ်တယ်။ **နေရာရွှေ့ရန်:**
+      ခလုတ်ရဲ့ အပေါ်ဘက်က အစက်လေး ၃ ခုပါ bar ကို ဖိဆွဲပြီး လိုချင်တဲ့နေရာ ရွှေ့ပါ
+      (ခလုတ်ကို ဖိတာက ဖမ်းတာ၊ bar ကို ဖိတာက ရွှေ့တာ)။ ရွှေ့ထားတဲ့ နေရာကို
+      မှတ်ထားပြီး နောက် session မှာ အတိုင်းပြန်ပေါ်တယ် (`.cache/ptt_window.json`)။
     - **Advanced diagnostics / အဆင့်မြင့် တိုင်းတာချက်** — ဖွင့်ရင် p95 latency,
       queue depth, error count, uptime စတဲ့ အသေးစိတ် box ပေါ်လာမယ် (default
       ပိတ်)။
@@ -130,6 +135,11 @@ cd live_subtitle
    TTS က မူရင်းစာသားကို ဖတ်မယ်)
 4. Source / Audio output ရွေး → **▶ Start** (ရွေးချယ်မှုတိုင်း save ဖြစ်ပြီး
    နောက်တစ်ခါ ဝင်ရင် အတိုင်းပြန်ပေါ်တယ်)
+5. **🎤 Push-to-talk** လိုရင် Options → **🎤 Push-to-talk overlay** ခြစ်ပြီး
+   Source = **Microphone** ရွေးပါ → Start နှိပ်ရင် ညာဘက်အပေါ်ထောင့်
+   ခလုတ်လေး ပေါ်လာမယ်; ဖိထားစဉ်ပဲ mic နားထောင်ပြီး လွှတ်လိုက်တာနဲ့
+   ရွေးထားတဲ့ output language ကို ချက်ချင်း ဘာသာပြန်ပေးမယ် (default ပိတ် —
+   ခြစ်ထားပြီး Start နှိပ်မှ အလုပ်လုပ်တယ်)
 
 ### D. Both Customize — EN→MY + MY→EN တစ်ပြိုင်တည်း (OmeTV/Meet)
 

@@ -123,3 +123,108 @@ def test_run_emits_transcript_lines(tmp_path):
     run(source, chunker, MockTranscriber(), emit=emitted.append)
     assert len(emitted) >= 1
     assert all(line.startswith("[") and "[mock]" in line for line in emitted)
+
+
+def test_run_gate_drops_audio_until_pressed_and_finalizes_on_release():
+    import threading
+
+    class FakeTranscriber:
+        def __init__(self):
+            self.calls = []
+
+        def transcribe(self, pcm: bytes) -> str:
+            self.calls.append(len(pcm))
+            return "Hello world"
+
+    class FakeTranslator:
+        def translate(self, text: str) -> str:
+            return "မင်္ဂလာပါ"
+
+    gate = threading.Event()
+    speech = b"\x00\x20" * 1600  # 0.1 s of speech-like audio
+
+    class FakeSource:
+        def frames(self):
+            # 0.5 s while the button is up: must be ignored completely.
+            for _ in range(5):
+                yield speech
+            gate.set()
+            # 0.6 s held: buffered, not decoded yet.
+            for _ in range(6):
+                yield speech
+            gate.clear()
+            # Button released; later ambient audio is ignored again.
+            for _ in range(5):
+                yield speech
+
+    transcriber = FakeTranscriber()
+    emitted = []
+    run(
+        FakeSource(),
+        UtteranceChunker(min_seconds=0.2, silence_ms=200),
+        transcriber,
+        emit=emitted.append,
+        translator=FakeTranslator(),
+        gate=gate,
+    )
+    # Only the held speech was decoded (one chunk, at release).
+    assert len(transcriber.calls) == 1
+    assert transcriber.calls[0] >= int(0.5 * 16_000) * 2
+    en_lines = [line for line in emitted if "] EN: " in line]
+    my_lines = [line for line in emitted if "] MY: " in line]
+    assert len(en_lines) == 1 and en_lines[0].endswith("EN: Hello world")
+    assert len(my_lines) == 1 and my_lines[0].endswith("MY: မင်္ဂလာပါ")
+
+
+def test_run_gate_each_press_is_a_fresh_turn():
+    import threading
+
+    class FakeTranscriber:
+        def transcribe(self, pcm: bytes) -> str:
+            return "Thank you"
+
+    gate = threading.Event()
+    speech = b"\x00\x20" * 1600
+
+    class FakeSource:
+        def frames(self):
+            for _ in range(2):
+                gate.set()
+                yield speech  # held 0.1 s
+                gate.clear()
+                yield speech  # release frame (ignored)
+
+    emitted = []
+    run(
+        FakeSource(),
+        UtteranceChunker(min_seconds=0.1, silence_ms=200),
+        FakeTranscriber(),
+        emit=emitted.append,
+        gate=gate,
+    )
+    # The same phrase said in two separate pushes is emitted twice (the
+    # overlap de-dup state is reset on every press).
+    assert len([line for line in emitted if "] EN: " in line]) == 2
+
+
+def test_run_gate_closed_only_never_decodes():
+    import threading
+
+    class FailTranscriber:
+        def transcribe(self, pcm: bytes) -> str:
+            raise AssertionError("ASR must not run while the gate is closed")
+
+    class FakeSource:
+        def frames(self):
+            for _ in range(10):
+                yield b"\x00\x20" * 1600
+
+    emitted = []
+    run(
+        FakeSource(),
+        UtteranceChunker(min_seconds=0.1, silence_ms=200),
+        FailTranscriber(),
+        emit=emitted.append,
+        gate=threading.Event(),
+    )
+    assert emitted == []

@@ -124,3 +124,27 @@ def test_ptt_overlay_reports_press_release_and_states(tmp_path, monkeypatch):
     overlay.close()
     time.sleep(0.05)
     assert "busy" in log.read_text(encoding="utf-8")
+
+
+def test_ptt_overlay_passes_position_file_env(tmp_path, monkeypatch):
+    import time
+
+    log = tmp_path / "env.txt"
+    script = tmp_path / "fake_ptt.sh"
+    script.write_text(
+        "#!/bin/sh\n"
+        'printf "%s\\n" "$PTT_POSITION_FILE" > "' + str(log) + '"\n'
+        "cat > /dev/null\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    monkeypatch.setattr(ui, "PTT_SWIFT_SOURCE", script)
+    monkeypatch.setattr(ui, "PTT_BINARY", script)
+    monkeypatch.setattr(ui, "PTT_POSITION_PATH", tmp_path / "ptt_window.json")
+    overlay = ui.PTTOverlay()
+    overlay.start()
+    deadline = time.time() + 5
+    while time.time() < deadline and not log.exists():
+        time.sleep(0.05)
+    overlay.close()
+    assert log.read_text(encoding="utf-8").strip() == str(tmp_path / "ptt_window.json")

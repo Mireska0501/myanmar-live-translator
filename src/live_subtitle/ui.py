@@ -13,6 +13,8 @@ SWIFT_SOURCE = REPO_ROOT / "tools" / "SubtitleWindow.swift"
 BINARY = REPO_ROOT / ".cache" / "bin" / "SubtitleWindow"
 PTT_SWIFT_SOURCE = REPO_ROOT / "tools" / "PTTWindow.swift"
 PTT_BINARY = REPO_ROOT / ".cache" / "bin" / "PTTWindow"
+# Last dragged position of the PTT panel (JSON {"x","y"}, Cocoa coordinates).
+PTT_POSITION_PATH = REPO_ROOT / ".cache" / "ptt_window.json"
 
 
 class SubtitleWindowError(RuntimeError):
@@ -152,6 +154,7 @@ class PTTOverlay:
             raise PTTOverlayError(str(exc)) from exc
         environment = dict(os.environ)
         environment["SUBTITLE_FONT"] = self.font
+        environment["PTT_POSITION_FILE"] = str(PTT_POSITION_PATH)
         self._process = subprocess.Popen(
             [str(binary)],
             stdin=subprocess.PIPE,

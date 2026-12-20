@@ -165,7 +165,7 @@ ls -lh ../.cache/models/mlx/model.safetensors \
        ../third_party/voxnexus-mt.cpp/build/bin/voxnexus-mt-cli
 ls ../.cache/huggingface/hub/ | grep -i qwen3-asr
 
-# Test suite (231 pass ဖြစ်ရမယ်)
+# Test suite (239 pass ဖြစ်ရမယ်)
 env -i HOME="$HOME" \
   PATH="$PWD/../.venv/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
   LANG=en_US.UTF-8 PYTHONPATH="$PWD/src" \

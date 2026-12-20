@@ -130,6 +130,15 @@ class UtteranceChunker:
             return [self._emit()]
         return []
 
+    def reset(self) -> None:
+        """Forget buffered audio (push-to-talk press starts a fresh turn)."""
+        self._carry.clear()
+        self._buffer.clear()
+        self._preroll.clear()
+        self._active = False
+        self._voiced_bytes = 0
+        self.detector.silence_frames = 0
+
     def _emit(self) -> bytes:
         chunk = bytes(self._buffer)
         self._preroll = (

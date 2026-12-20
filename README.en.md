@@ -24,15 +24,17 @@ through your speakers, a virtual microphone, or a LAN browser stream.
 - **Both Customize**: run EN→MY and MY→EN in parallel on one Mac (two text
   box pairs, two floating subtitle windows, per-leg `[en2my]`/`[my2en]`
   history tags).
-- **Push-to-talk overlay** for MY→EN (hold the top-right button to talk,
-  release to translate immediately).
+- **Push-to-talk overlay** for MY→EN and Customize Models with a mic source
+  (hold the top-right button to talk, release to translate immediately;
+  opt-in via the Options checkbox, off by default; drag its top bar to move
+  it, position remembered).
 - **Observability**: Diagnostics box (stage latencies, drop counters, queue
   depths, input RMS, process RSS) with optional advanced panel.
 - **Runaway guards**: VAD no-voice discard, repetition-loop guard, bounded
   queues, 12 s monologue cap — RAM/CPU stay bounded on silence/noise.
 - **One-command launcher**: `./start.sh` (GUI by default, CLI with flags),
   `--setup`, and `--install` for a short `live` command.
-- **231 tests** (`pytest`) covering VAD, dedup, translator, UI, TTS,
+- **239 tests** (`pytest`) covering VAD, dedup, translator, UI, TTS,
   pipeline, web stream, GUI wiring, MY→EN pipeline, models, metrics, launcher.
 
 ## Requirements

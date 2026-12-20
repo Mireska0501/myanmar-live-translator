@@ -1,25 +1,34 @@
 import AppKit
 import Foundation
 
-final class DragView: NSVisualEffectView {
+/// Top bar of the push-to-talk panel (like a window title bar): press and
+/// drag here to move the panel anywhere on screen without starting a
+/// recording.
+final class DragBar: NSView {
+    override func resetCursorRects() {
+        addCursorRect(bounds, cursor: .openHand)
+    }
+
     override func mouseDown(with event: NSEvent) {
-        guard let window = window else { return }
-        let start = NSEvent.mouseLocation
-        let origin = window.frame.origin
-        while let next = NSApp.nextEvent(
-            matching: [.leftMouseDragged, .leftMouseUp],
-            until: .distantFuture,
-            inMode: .default,
-            dequeue: true
-        ) {
-            if next.type == .leftMouseUp { break }
-            let current = NSEvent.mouseLocation
-            window.setFrameOrigin(
-                NSPoint(
-                    x: origin.x + current.x - start.x,
-                    y: origin.y + current.y - start.y
-                )
+        window?.performDrag(with: event)
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        // Three small centered dots as a drag hint.
+        NSColor.white.withAlphaComponent(0.5).setFill()
+        let dot: CGFloat = 4
+        let gap: CGFloat = 5
+        let totalW = dot * 3 + gap * 2
+        let startX = (bounds.width - totalW) / 2
+        let startY = (bounds.height - dot) / 2
+        for index in 0..<3 {
+            let rect = NSRect(
+                x: startX + CGFloat(index) * (dot + gap),
+                y: startY,
+                width: dot,
+                height: dot
             )
+            NSBezierPath(ovalIn: rect).fill()
         }
     }
 }
@@ -37,28 +46,35 @@ final class PTTButton: NSButton {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private enum PTTState { case idle, recording, busy }
 
     private var window: NSPanel!
-    private var container: DragView!
+    private var container: NSVisualEffectView!
+    private var dragBar: DragBar!
     private var button: PTTButton!
     private var busyResetWork: DispatchWorkItem?
+    private var saveWork: DispatchWorkItem?
 
     private let width: CGFloat = 244
-    private let height: CGFloat = 56
+    private let height: CGFloat = 68
+    private let dragBarHeight: CGFloat = 20
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Small overlay pinned to the top-right corner of the main screen.
+        // Small overlay; default is the top-right corner of the main screen,
+        // or the last position the user dragged it to.
         let screen = NSScreen.main?.visibleFrame
             ?? NSScreen.screens.first?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
         let margin: CGFloat = 16
-        let frame = NSRect(
+        let size = NSSize(width: width, height: height)
+        let defaultOrigin = NSPoint(
             x: screen.maxX - width - margin,
-            y: screen.maxY - height - margin,
-            width: width,
-            height: height
+            y: screen.maxY - height - margin
+        )
+        let frame = NSRect(
+            origin: savedOrigin(size: size) ?? defaultOrigin,
+            size: size
         )
 
         window = NSPanel(
@@ -72,11 +88,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         window.backgroundColor = .clear
         window.hasShadow = true
         window.ignoresMouseEvents = false
+        window.isMovable = true
         window.isMovableByWindowBackground = true
         window.hidesOnDeactivate = false
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        window.delegate = self
 
-        container = DragView(frame: NSRect(origin: .zero, size: frame.size))
+        container = NSVisualEffectView(frame: NSRect(origin: .zero, size: frame.size))
         container.material = .hudWindow
         container.state = .active
         container.blendingMode = .behindWindow
@@ -84,7 +102,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         container.layer?.cornerRadius = 16
         container.layer?.masksToBounds = true
 
-        button = PTTButton(frame: NSRect(x: 8, y: 8, width: width - 16, height: height - 16))
+        // Top bar: press & drag here to move the window (does not record).
+        dragBar = DragBar(
+            frame: NSRect(
+                x: 0,
+                y: height - dragBarHeight,
+                width: width,
+                height: dragBarHeight
+            )
+        )
+        dragBar.toolTip = "ဆွဲရွှေ့ရန် — drag to move"
+        container.addSubview(dragBar)
+
+        button = PTTButton(
+            frame: NSRect(x: 8, y: 8, width: width - 16, height: height - dragBarHeight - 8)
+        )
         button.isBordered = false
         button.wantsLayer = true
         button.layer?.cornerRadius = 11
@@ -119,6 +151,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
     }
+
+    // MARK: - Position persistence (PTT_POSITION_FILE env, JSON {"x","y"})
+
+    private func savedOrigin(size: NSSize) -> NSPoint? {
+        guard let path = ProcessInfo.processInfo.environment["PTT_POSITION_FILE"],
+              !path.isEmpty,
+              let data = FileManager.default.contents(atPath: path),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let x = (object["x"] as? NSNumber)?.doubleValue,
+              let y = (object["y"] as? NSNumber)?.doubleValue
+        else { return nil }
+        let origin = NSPoint(x: x, y: y)
+        let rect = NSRect(origin: origin, size: size)
+        // Accept only a position that is still (at least partly) on a
+        // connected screen; clamp it fully inside that screen's visible area.
+        for screen in NSScreen.screens {
+            let visible = screen.visibleFrame
+            if visible.intersects(rect) {
+                let clampedX = min(
+                    max(origin.x, visible.minX),
+                    max(visible.minX, visible.maxX - size.width)
+                )
+                let clampedY = min(
+                    max(origin.y, visible.minY),
+                    max(visible.minY, visible.maxY - size.height)
+                )
+                return NSPoint(x: clampedX, y: clampedY)
+            }
+        }
+        return nil
+    }
+
+    private func saveOrigin() {
+        guard let path = ProcessInfo.processInfo.environment["PTT_POSITION_FILE"],
+              !path.isEmpty
+        else { return }
+        let origin = window.frame.origin
+        let payload: [String: Double] = ["x": Double(origin.x), "y": Double(origin.y)]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        let url = URL(fileURLWithPath: path)
+        try? FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try? data.write(to: url, options: .atomic)
+    }
+
+    func windowDidMove(_ notification: Notification) {
+        saveWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.saveOrigin() }
+        saveWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
+    }
+
+    // MARK: - Button state
 
     private func pressed() {
         busyResetWork?.cancel()

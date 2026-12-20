@@ -2636,6 +2636,199 @@ def test_run_my2en_without_ptt_passes_no_gate(monkeypatch):
     assert "နားထောင်နေတယ်" in captured["status"]
 
 
+def test_session_start_custom_mic_ptt_forwards_flag(monkeypatch):
+    calls: list[tuple[tuple, dict]] = []
+
+    def fake_run(self, *args, **kwargs):
+        calls.append((args, kwargs))
+
+    monkeypatch.setattr(Session, "_run", fake_run)
+    models = {
+        "source": "en",
+        "target": "my",
+        "asr": "qwen3",
+        "translator": "voxnexus",
+        "tts": "howard",
+    }
+    session = Session()
+    assert session.start(
+        "mic",
+        3,
+        [],
+        None,
+        False,
+        False,
+        1.25,
+        direction="custom",
+        translate=True,
+        models=models,
+        ptt=True,
+    )
+    session.thread.join(timeout=5)
+    args, _ = calls[-1]
+    assert args[7] == "custom"
+    assert args[-1] is True
+    assert session._ptt_enabled is True
+    # Same custom selection without the checkbox: no overlay flag.
+    session2 = Session()
+    session2.start(
+        "mic",
+        3,
+        [],
+        None,
+        False,
+        False,
+        1.25,
+        direction="custom",
+        translate=True,
+        models=models,
+        ptt=False,
+    )
+    session2.thread.join(timeout=5)
+    assert calls[-1][0][-1] is False
+    assert session2._ptt_enabled is False
+    # Custom with system audio (not mic): PTT never applies.
+    session3 = Session()
+    session3.start(
+        "blackhole",
+        None,
+        [],
+        None,
+        False,
+        False,
+        1.25,
+        direction="custom",
+        translate=True,
+        models=models,
+        ptt=True,
+    )
+    session3.thread.join(timeout=5)
+    assert calls[-1][0][-1] is False
+
+
+def _patch_en2my_devices(monkeypatch):
+    monkeypatch.setattr(gui, "reload_devices", lambda: [])
+    monkeypatch.setattr(gui, "list_devices", lambda: [{"name": "Mic"}])
+    monkeypatch.setattr(gui, "start_keep_awake", lambda: None)
+    monkeypatch.setattr(gui, "stop_keep_awake", lambda process: None)
+
+    class FakeSource:
+        def __init__(self, device=None):
+            self.device = device
+
+    class FakeTranscriber:
+        def __init__(self, language="English"):
+            self.language = language
+
+        def load(self):
+            return self
+
+    monkeypatch.setattr(gui, "SoundDeviceSource", FakeSource)
+    monkeypatch.setattr(gui, "Transcriber", FakeTranscriber)
+
+
+def test_run_custom_en2my_ptt_starts_overlay_and_passes_gate(monkeypatch):
+    _patch_en2my_devices(monkeypatch)
+    overlays: list = []
+
+    class FakeOverlay:
+        def __init__(self, on_press=None, on_release=None, font="Myanmar Sans Pro"):
+            self.on_press = on_press
+            self.on_release = on_release
+            self.started = False
+            self.closed = False
+            overlays.append(self)
+
+        def start(self):
+            self.started = True
+
+        def close(self):
+            self.closed = True
+
+    monkeypatch.setattr(gui, "PTTOverlay", FakeOverlay)
+
+    session = Session()
+    captured: dict = {}
+
+    def fake_pipeline(source, chunker, transcriber, **kwargs):
+        captured.update(kwargs)
+        overlay = overlays[-1]
+        overlay.on_press()
+        captured["gate_set_on_press"] = session._ptt_gate.is_set()
+        captured["status_pressed"] = session.snapshot()["status"]
+        overlay.on_release()
+        captured["gate_set_after_release"] = session._ptt_gate.is_set()
+        captured["min_bytes"] = chunker.min_bytes
+
+    monkeypatch.setattr(gui, "run_pipeline", fake_pipeline)
+
+    models = {
+        "source": "en",
+        "target": "my",
+        "asr": "qwen3",
+        "translator": "off",
+        "tts": "off",
+    }
+    session._run(
+        "mic",
+        3,
+        [],
+        None,
+        False,
+        False,
+        1.25,
+        direction="custom",
+        translate=True,
+        models=models,
+        ptt=True,
+    )
+    assert len(overlays) == 1
+    assert overlays[0].started and overlays[0].closed
+    assert captured["gate"] is session._ptt_gate
+    assert captured["gate_set_on_press"] is True
+    assert "ဖမ်းနေတယ်" in captured["status_pressed"]
+    assert captured["gate_set_after_release"] is False
+    assert captured["source_code"] == "EN"
+    assert captured["target_code"] == "MY"
+    # Short push-to-talk words (<0.5 s) still produce a chunk on release.
+    assert captured["min_bytes"] == int(0.2 * 16_000) * 2
+    assert session._ptt_overlay is None
+    assert session._ptt_gate.is_set() is False
+
+
+def test_run_en2my_without_custom_ignores_ptt(monkeypatch):
+    _patch_en2my_devices(monkeypatch)
+    started: list = []
+    monkeypatch.setattr(gui, "PTTOverlay", lambda *a, **k: started.append(1))
+    session = Session()
+    captured: dict = {}
+
+    def fake_pipeline(source, chunker, transcriber, **kwargs):
+        captured.update(kwargs)
+        captured["status"] = session.snapshot()["status"]
+        captured["min_bytes"] = chunker.min_bytes
+
+    monkeypatch.setattr(gui, "run_pipeline", fake_pipeline)
+    session._run(
+        "mic",
+        3,
+        [],
+        None,
+        True,
+        False,
+        1.25,
+        direction="en2my",
+        translate=False,
+        models={},
+        ptt=True,
+    )
+    # The fixed EN→MY mode stays always-listening even with the checkbox on.
+    assert started == []
+    assert captured["gate"] is None
+    assert captured["min_bytes"] == int(0.5 * 16_000) * 2
+    assert "နားထောင်နေတယ်" in captured["status"]
+
+
 def test_nara_sar_asr_is_offered_in_custom_and_both():
     state = gui.custom_selection("my", "en", "nara_sar", "myanmar", "kokoro")
     assert "nara_sar" in [value for _, value in state["asr_choices"]]

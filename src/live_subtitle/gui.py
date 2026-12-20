@@ -1237,7 +1237,13 @@ class Session:
             translate = models["translator"] != "off"
             english_only = not translate
         effective = effective_direction(direction, models.get("asr"))
-        use_ptt = bool(ptt) and source_kind == "mic" and effective == "my2en"
+        # Push-to-talk: MY→EN (fixed, Customize or Both's MY→EN leg) and any
+        # Customize Models run with a mic source (EN→MY-style pipeline too).
+        use_ptt = (
+            bool(ptt)
+            and source_kind == "mic"
+            and (effective == "my2en" or custom)
+        )
         self._ptt_enabled = use_ptt
         self._ptt_gate.clear()
         if custom:
@@ -1497,8 +1503,13 @@ class Session:
             target_info = LANGUAGES["my"]
         if tts_choice == "off":
             modes = []
+        # Push-to-talk: only Customize Models with a mic source (the fixed
+        # EN→MY mode stays always-listening).  MY→EN-style custom runs were
+        # forwarded to _run_my2en above, which owns its own overlay.
+        use_ptt = bool(ptt) and source_kind == "mic" and custom
         translator: Any | None = None
         window: Any | None = None
+        overlay: Any | None = None
         tts_worker: Any | None = None
         server: Any | None = None
         hub: StreamHub | None = None
@@ -1529,7 +1540,9 @@ class Session:
                 source_label = "System audio (BlackHole)"
                 self.set_status("မော်ဒယ် တင်နေတယ် …")
 
-            chunker = UtteranceChunker()
+            # Push-to-talk only listens while the button is held, so short
+            # words (<0.5 s) should still produce a chunk on release.
+            chunker = UtteranceChunker(min_seconds=0.2 if use_ptt else 0.5)
             transcriber = Transcriber(language=str(source_info["qwen"] or "English"))
             if not english_only and translator_choice != "none":
                 if translator_choice == "myanmar":
@@ -1642,9 +1655,32 @@ class Session:
                     tts_worker.speaker.load()
                     tts_worker.start()
 
+            suffix = f" · 🔊 {' + '.join(audio_labels)}" if audio_labels else ""
+            arrow = (
+                f" → {language_label(target_lang)}"
+                if translate and not speak_source
+                else ""
+            )
+            ptt_label = f"{source_label}{arrow}"
+            ptt_active = False
+            if use_ptt and not self.stop_event.is_set():
+                try:
+                    overlay = PTTOverlay(
+                        on_press=lambda: self._ptt_press(leg, ptt_label),
+                        on_release=lambda: self._ptt_release(leg, ptt_label),
+                    )
+                    overlay.start()
+                    self._ptt_overlay = overlay
+                    self._ptt_gate.clear()
+                    ptt_active = True
+                except PTTOverlayError:
+                    overlay = None
+                    self._ptt_overlay = None
             if not self.stop_event.is_set():
-                suffix = f" · 🔊 {' + '.join(audio_labels)}" if audio_labels else ""
-                self.set_status(f"နားထောင်နေတယ် — {source_label}{suffix}")
+                if ptt_active:
+                    self.set_status(f"🎤 PTT — ဖိထားပြီး ပြောပါ · {ptt_label}{suffix}")
+                else:
+                    self.set_status(f"နားထောင်နေတယ် — {source_label}{suffix}")
             run_pipeline(
                 source,
                 chunker,
@@ -1660,12 +1696,21 @@ class Session:
                 source_code=source_code,
                 target_code=target_code,
                 speak_source=speak_source,
+                gate=self._ptt_gate if ptt_active else None,
             )
         except Exception as exc:  # surfaced in the UI status box
             with self.lock:
                 self.error = str(exc)
             self.set_status(f"error: {exc}")
         finally:
+            if overlay is not None:
+                self._ptt_gate.clear()
+                try:
+                    overlay.close()
+                except Exception:
+                    pass
+                if self._ptt_overlay is overlay:
+                    self._ptt_overlay = None
             if translator is not None:
                 translator.close()
             if window is not None:
@@ -1985,7 +2030,8 @@ MODE_NOTES = {
         "ASR = Input language ကို လုပ်နိုင်တာ (Qwen3 = ဘာသာစကား ၃၀ · freococo = မြန်မာ · Raj = မြန်မာ + English · Nara SAR = မြန်မာ + English, ONNX CPU); "
         "Translator = Input → Output pair ကို လုပ်နိုင်တာ (VoxNexus = ဘာသာစကား ၃၃ မျိုး · MyanmarTranslator = EN ↔ MY သာ · MyTranslation-300M = EN ↔ MY သာ, MPS); "
         "TTS — Howard = မြန်မာအသံ, Kokoro am_liam = English အသံ, Nara Mini v1 shoon = မြန်မာ + English အသံ (local ONNX, CPU) (ဘာသာစကားနဲ့ မကိုက်ရင် သတိပေးချက် ပြမယ်)။ "
-        "Translator = Off ရွေးရင် ဘာသာမပြန်ဘဲ စာသားပဲ ပြမယ် (အသံမထုတ်)။"
+        "Translator = Off ရွေးရင် ဘာသာမပြန်ဘဲ စာသားပဲ ပြမယ် (အသံမထုတ်)။\n"
+        "**🎤 Push-to-talk overlay** (Options က checkbox — default ပိတ်) ဖွင့်ထားပြီး Source = **Microphone** ရွေးထားရင် ညာဘက်အပေါ်ထောင့်မှာ hold-to-talk ခလုတ်လေး ပေါ်လာမယ်: ဖိထားစဉ်ပဲ mic ကို နားထောင်ပြီး လွှတ်လိုက်တာနဲ့ ချက်ချင်း ဘာသာပြန်မယ် (အပြင်သံတွေ မဝင်တော့ဘူး) — Customize Models ရဲ့ ဘယ် input/output language နဲ့မဆို ရတယ်။"
     ),
 }
 
@@ -2003,7 +2049,7 @@ SETUP_GUIDE = """
 4. Terminal (ဒါမှမဟုတ် ဒီ app ကို run နေတဲ့ app) ကို **Microphone permission** ပေးပါ။
 5. Chrome (သို့) စက်ထဲက မည်သည့် player မဆို English video/audio ဖွင့်ပြီး **Start** နှိပ်ပါ — မြန်မာစာသားက floating window နဲ့ ဒီ page မှာ ပေါ်လာမယ်။
 6. **Audio output (checkbox — လိုချင်သလောက် ရွေး)** — EN→MY / Customize / MY→EN အားလုံးမှာ **Browser Stream**, **Speakers / Device**, **🎙 Virtual mic (BlackHole)** ကို လိုချင်တာ အားလုံး အမှန်ခြစ်နိုင်တယ် (ဘာမှ မခြစ်ရင် စာသားပဲ၊ အသံမထုတ်)။ Virtual mic ခြစ်ရင် BlackHole device ရွေးလို့ရတယ် (TTS အသံကို OmeTV/OBS/Zoom စတဲ့ app ရဲ့ mic အဖြစ် သုံး)။ System audio source အတွက် input (BlackHole 2ch) နဲ့ output က မတူတဲ့ device ဖြစ်ရမယ် — **BlackHole 16ch** ထပ်တင်ပါ (`brew install --cask blackhole-16ch`)။ ရွေးထားတဲ့ checkbox နဲ့ device တွေကို `.cache/output_settings.json` မှာ သိမ်းထားလို့ page ပြန် reload / app ပြန် restart လုပ်လည်း အတိုင်း ပြန်ပေါ်တယ်။
-7. **🎤 Push-to-talk overlay** (Options checkbox, `.cache/ui_settings.json` မှာ သိမ်း) — ဖွင့်ထားရင် session စတဲ့အခါ ညာဘက်အပေါ်ထောင့်မှာ hold-to-talk ခလုတ်လေး ပေါ်လာမယ်။ MY→EN leg က ခလုတ်ကို ဖိထားစဉ်ပဲ mic နားထောင်ပြီး လွှတ်လိုက်တာနဲ့ ချက်ချင်း အတည်ယူ (translate + TTS) မယ် — အပြင်သံ မဝင်။
+7. **🎤 Push-to-talk overlay** (Options checkbox, default ပိတ်; `.cache/ui_settings.json` မှာ သိမ်း) — ဖွင့်ထားရင် session စတဲ့အခါ ညာဘက်အပေါ်ထောင့်မှာ hold-to-talk ခလုတ်လေး ပေါ်လာမယ်။ MY→EN leg နဲ့ **Customize Models (Source = Microphone)** တို့က ခလုတ်ကို ဖိထားစဉ်ပဲ mic နားထောင်ပြီး လွှတ်လိုက်တာနဲ့ ချက်ချင်း အတည်ယူ (translate + TTS) မယ် — အပြင်သံ မဝင်။
 """
 
 
@@ -3003,7 +3049,7 @@ def build_ui() -> Any:
                     label="Floating subtitle window", value=True
                 )
                 ptt_overlay = gr.Checkbox(
-                    label="🎤 Push-to-talk overlay (MY→EN — ဖိထားမှ ဖမ်း)",
+                    label="🎤 Push-to-talk overlay (MY→EN / Customize — ဖိထားမှ ဖမ်း)",
                     value=bool(saved_ui["ptt"]),
                 )
                 advanced_diag = gr.Checkbox(

@@ -143,19 +143,24 @@ def run(
     source_code: str = "EN",
     target_code: str = "MY",
     speak_source: bool = False,
+    gate: Any | None = None,
 ) -> None:
+    """Capture -> chunk -> transcribe -> translate -> emit.
+
+    ``gate`` (optional) is a push-to-talk switch: an ``Event`` (``is_set``)
+    or a callable.  While closed, mic audio is dropped before VAD/ASR;
+    pressing it starts a fresh turn, releasing it finalizes the held speech
+    immediately (no silence wait).  Without a gate the source is always on.
+    """
     previous = ""
-    for pcm in source.frames():
-        if should_stop is not None and should_stop():
-            return
-        if on_level is not None:
-            on_level(pcm_rms(pcm))
-        for chunk in chunker.feed(pcm):
-            previous = _handle_chunk(
+
+    def handle(chunks: list[bytes], prev: str) -> str:
+        for chunk in chunks:
+            prev = _handle_chunk(
                 chunk,
                 transcriber,
                 emit,
-                previous,
+                prev,
                 translator,
                 window,
                 stream_worker,
@@ -163,19 +168,59 @@ def run(
                 target_code=target_code,
                 speak_source=speak_source,
             )
-    for chunk in chunker.flush():
-        previous = _handle_chunk(
-            chunk,
-            transcriber=transcriber,
-            emit=emit,
-            previous=previous,
-            translator=translator,
-            window=window,
-            stream_worker=stream_worker,
-            source_code=source_code,
-            target_code=target_code,
-            speak_source=speak_source,
-        )
+        return prev
+
+    gate_open: Callable[[], bool] | None = None
+    if gate is not None:
+        if callable(gate):
+            gate_open = lambda: bool(gate())  # noqa: E731
+        else:
+            gate_open = gate.is_set
+    gate_was_open = False
+    held = bytearray()
+    stopped = False
+    for pcm in source.frames():
+        if should_stop is not None and should_stop():
+            stopped = True
+            break
+        if not pcm:
+            continue
+        if gate_open is not None:
+            is_open = gate_open()
+            if is_open and not gate_was_open:
+                # Pressed: start a clean turn (no stale audio / overlap).
+                gate_was_open = True
+                held.clear()
+                chunker.reset()
+                previous = ""
+            elif not is_open:
+                if gate_was_open:
+                    # Released: confirm what was held right now.
+                    gate_was_open = False
+                    block = bytes(held)
+                    held.clear()
+                    if block:
+                        previous = handle(chunker.feed(block), previous)
+                        previous = handle(chunker.flush(), previous)
+                    chunker.reset()
+                # Gate closed: ignore mic audio entirely (ambient noise).
+                continue
+            if on_level is not None:
+                on_level(pcm_rms(pcm))
+            held.extend(pcm)
+            if len(held) >= chunker.max_bytes:
+                block = bytes(held)
+                held.clear()
+                previous = handle(chunker.feed(block), previous)
+            continue
+        if on_level is not None:
+            on_level(pcm_rms(pcm))
+        previous = handle(chunker.feed(pcm), previous)
+    if stopped:
+        return
+    if gate_open is not None and gate_was_open and held:
+        previous = handle(chunker.feed(bytes(held)), previous)
+    previous = handle(chunker.flush(), previous)
 
 
 def _handle_chunk(

@@ -58,3 +58,13 @@ def test_long_speech_is_broken_up():
     chunks = feed_in_blocks(chunker, tone(5.0))
     chunks.extend(chunker.flush())
     assert len(chunks) >= 4
+
+
+def test_reset_forgets_buffered_speech():
+    chunker = UtteranceChunker(min_seconds=0.2, silence_ms=250)
+    assert feed_in_blocks(chunker, tone(1.0)) == []
+    chunker.reset()
+    assert chunker.flush() == []
+    # Audio after the reset still chunks normally (fresh push-to-talk turn).
+    chunks = feed_in_blocks(chunker, tone(0.4) + silence(0.4)) + chunker.flush()
+    assert len(chunks) == 1
