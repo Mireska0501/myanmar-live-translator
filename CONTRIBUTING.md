@@ -58,3 +58,10 @@ rm -rf .pytest_tmp_check
 - By contributing, you agree that your contributions are licensed under the
   repository's [MIT License](LICENSE).
 - Model weights are not part of this repository; do not attach them.
+
+## Support
+
+The project is free under the MIT License (author: Win Htike). An optional
+"tea shop" support page lives at <https://donate-win.netlify.app/> (may need
+a VPN; donations are never required). Contributing code, docs, or bug reports
+is equally welcome and never depends on a donation.

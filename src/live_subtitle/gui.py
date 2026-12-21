@@ -2178,6 +2178,29 @@ TRANSLATE_OFF_LABELS = {
 }
 
 
+MODELS_CREDIT_MD = """
+ဒီ app မှာ သုံးထားတဲ့ AI model တစ်ခုချင်းစီရဲ့ ဖန်တီးသူ (creator) နဲ့ မူရင်း reference link များ။
+Model weight ဖိုင်တွေကို repo ထဲ မထည့်ထားဘဲ Hugging Face ကနေ ကိုယ်တိုင် download လုပ်သုံးတာပါ —
+license အားလုံးက သက်ဆိုင်ရာ ဖန်တီးသူတွေရဲ့ ပိုင်ဆိုင်မှုပါ။
+
+| Model | အသုံးပြုပုံ | Creator / Reference | License |
+|---|---|---|---|
+| Qwen3-ASR-0.6B-8bit | EN→MY ASR (default) · Customize ၃၀ ဘာသာစကား | [mlx-community/Qwen3-ASR-0.6B-8bit](https://huggingface.co/mlx-community/Qwen3-ASR-0.6B-8bit) | Apache-2.0 |
+| VoxNexus-MT-0.6B-GGUF | EN→MY translator (default) · MY→EN option | [voxnexusai/VoxNexus-MT-0.6B-GGUF](https://huggingface.co/voxnexusai/VoxNexus-MT-0.6B-GGUF) | VoxNexus Community License 1.0 + Gemma Terms (gated — weight မပြန်ဖြန့်ရ) |
+| VoxNexus-MT CLI engine | translator runtime | [VoxNexusAI/voxnexus-mt.cpp](https://github.com/VoxNexusAI/voxnexus-mt.cpp) | MIT |
+| Howard-0.6B | EN→MY မြန်မာ TTS (default) | [aungzaythant/Howard-0.6B](https://huggingface.co/aungzaythant/Howard-0.6B) | Apache-2.0 |
+| Kokoro-82M | MY→EN English TTS (default) | [hexgrad/Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) · [mlx-community/Kokoro-82M-4bit](https://huggingface.co/mlx-community/Kokoro-82M-4bit) | Apache-2.0 |
+| Nara Mini v1 | TTS option (မြန်မာ + English) | [YeeNyunn/nara-mini-v1](https://huggingface.co/YeeNyunn/nara-mini-v1) | Apache-2.0 |
+| freococo/myanmar_asr | MY→EN ASR (default) | [freococo/myanmar_asr](https://huggingface.co/freococo/myanmar_asr) | Apache-2.0 |
+| Raj-0.6B | MY→EN streaming ASR option | [aungzaythant/Raj-0.6B](https://huggingface.co/aungzaythant/Raj-0.6B) | Apache-2.0 |
+| Nara SAR | MY→EN ASR option (မြန်မာ + English) | [YeeNyunn/nara-sar](https://huggingface.co/YeeNyunn/nara-sar) | Apache-2.0 |
+| MyanmarTranslator-210M-Pro | MY→EN translator (GUI / Both default) | [freococo/MyanmarTranslator-210M-Pro](https://huggingface.co/freococo/MyanmarTranslator-210M-Pro) | Apache-2.0 |
+| MyTranslation_300M_Base | EN↔MY translator option · Both EN→MY default | [freococo/MyTranslation_300M_Base](https://huggingface.co/freococo/MyTranslation_300M_Base) | Apache-2.0 |
+
+**Built with:** Gradio · MLX · mlx-audio · mlx_qwen3_asr · PyTorch · ONNX Runtime · pyidaungsu · misaki · spaCy · ffmpeg · BlackHole 2ch/16ch
+"""
+
+
 SETUP_GUIDE = """
 ### Setup (တစ်ခါပဲ လုပ်ရမယ်)
 1. **BlackHole 2ch** install လုပ်ပါ (system audio loopback)။
@@ -2986,6 +3009,12 @@ def build_ui() -> Any:
 
     with gr.Blocks(title="Live Subtitle — English ⇄ မြန်မာ") as demo:
         gr.Markdown("# Live Subtitle — English ⇄ မြန်မာ")
+        gr.Markdown(
+            "☕ **လက်ဖက်ရည်တိုက်ရန် / Support:** "
+            "[donate-win.netlify.app](https://donate-win.netlify.app/) — "
+            "ကြိုက်တိုင်း ပံ့ပိုးနိုင်ပါတယ် (လုံးဝ ဆန္ဒအလျောက်; မပံ့ပိုးလည်း app နဲ့ feature အားလုံး အခမဲ့ပဲ)။ "
+            "ဆိုက်ကို ဝင်ဖို့ VPN လိုနိုင်ပါတယ်။ · Developer: **Win Htike**"
+        )
         help_btn = gr.Button("📖 အသုံးပြုနည်း / Help ပြရန်", size="sm")
         help_open = gr.Checkbox(value=False, visible=False)
         with gr.Column(visible=False) as help_group:
@@ -3226,6 +3255,8 @@ def build_ui() -> Any:
             lines=4,
             visible=False,
         )
+        with gr.Accordion("📚 Models & Credits — ကိုးကားချက်များ", open=True):
+            gr.Markdown(MODELS_CREDIT_MD)
         inputs = [
             direction,
             source_kind,

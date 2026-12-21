@@ -102,6 +102,19 @@ VoxNexus-MT-0.6B (VoxNexus Community License 1.0 + Gemma Terms of Use,
 gated; do not redistribute weights). Full table: [MODELS_USAGE.md](MODELS_USAGE.md)
 §6.
 
+## Support
+
+Built by **Win Htike**. This project took a lot of time to build. If you find
+it useful, you can treat me to a cup of tea (လက်ဖက်ရည်) — the page collects
+the usual Myanmar payment methods, so you can pay whatever you can:
+
+👉 **https://donate-win.netlify.app/**
+
+- Donations are **completely optional** — the app and all its features stay
+  free under the [MIT License](LICENSE); nothing is locked behind a payment.
+- The page may require a **VPN** to open from some networks.
+- Not sure? Skip it — bug reports and feedback help just as much.
+
 ## Docs map
 
 | File | Contents |

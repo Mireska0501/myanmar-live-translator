@@ -169,7 +169,7 @@ Model ဖိုင်တွေ ဒေါင်းလုဒ်လုပ်နည�
 ## ၆။ License အနှစ်ချုပ် (open source အတွက်)
 
 - **ဒီ repo ရဲ့ source code** — [MIT License](LICENSE) (copyright:
-  live_subtitle contributors)။ Docs နဲ့ code အားလုံး MIT အောက်မှာ။
+  Win Htike)။ Docs နဲ့ code အားလုံး MIT အောက်မှာ။
 - **Model weights repo ထဲ မပါဘူး** — `.cache/`, `third_party/`, `.venv/`
   အားလုံး `.gitignore` ထဲမှာ။ အသုံးပြုသူက `MODELS.md` အတိုင်း Hugging Face
   ကနေ ကိုယ်တိုင် download လုပ်ရတယ်။

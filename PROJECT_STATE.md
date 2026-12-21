@@ -1,6 +1,6 @@
 # PROJECT_STATE.md — live_subtitle current state
 
-Snapshot for AI agents (last updated: 2026-12-21 11:40, Asia/Yangon).
+Snapshot for AI agents (last updated: 2026-12-21 11:50, Asia/Yangon).
 **Read this file first** — §0 is the one-screen handoff. Deeper reference:
 `MODELS_USAGE.md` (every AI model → where/how it is used: mode, pipeline
 stage, code file, runtime, default), `MODELS.md` (model install runbook),
@@ -373,6 +373,22 @@ Background tasks do not survive the session; restart as above if the GUI is
 unreachable.
 
 ## 6. Recent changes (newest first)
+
+- **2026-12-21 — Support / "tea shop" link (optional donations)**: added
+  `https://donate-win.netlify.app/` (Myanmar payment methods, may need a VPN;
+  completely optional — app stays free under MIT) to: `README.md`
+  (`## ☕ လက်ဖက်ရည်တိုက်ရန် (Support)` at the end), `README.en.md`
+  (`## Support` before Docs map), `CONTRIBUTING.md` (`## Support`), a static
+  footer `gr.Markdown` at the very top of the GUI (right under the title,
+  before `help_btn`; not wired to any handler), a bottom
+  `gr.Accordion("📚 Models & Credits — ကိုးကားချက်များ", open=True)` with the
+  `MODELS_CREDIT_MD` table (every model → usage, creator / HF reference link,
+  license; plus a "Built with" library line), and `.github/FUNDING.yml`
+  (`custom:` URL → GitHub Sponsor button,
+  shown once the repo is public). Developer credit **Win Htike** added in the
+  READMEs, GUI footer, `CONTRIBUTING.md`, `pyproject.toml` (`authors`) and
+  `LICENSE` (`Copyright (c) 2026 Win Htike`, `MODELS_USAGE.md` §6 too). No
+  behaviour change; tests still 260.
 
 - **2026-12-21 — Write-to-talk text shortcuts fix (⌘A / ⌘V / ⌘C / ⌘X)**:
   user reported ⌘A (select all) and ⌘V (paste) did nothing in the Write-to-talk
