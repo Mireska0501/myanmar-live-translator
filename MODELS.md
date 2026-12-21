@@ -60,12 +60,11 @@ git --version
 ffmpeg -version | head -1   # မရှိရင်: brew install ffmpeg
 ```
 
-### Step 2 — Clone (လက်ရှိ private repo ဖြစ်နေသေးရင် GitHub auth လိုတယ်)
+### Step 2 — Clone (public repo — GitHub auth မလို)
 
 ```bash
-gh auth status || gh auth login
 cd <workspace>
-gh repo clone kowinhtike/myanmar-live-translator      # private repo (public ဖြစ်သွားရင် auth မလို)
+gh repo clone kowinhtike/myanmar-live-translator
 cd myanmar-live-translator
 ```
 
@@ -218,4 +217,4 @@ CLI flag `--model`, `--vox-model`, `--vox-cli` နဲ့လည်း override �
 ## ၆။ Repo မှာ ဘာတွေ မတင်ရ
 
 - `.cache/` (models, HF cache, compiled window binary), `third_party/` (VoxNexus source/build), `.venv/` — `.gitignore` က ကာကွယ်ထားပြီးသား။
-- Model ဖိုင် သို့မဟုတ် token/key များ commit မလုပ်ပါနဲ့။ လက်ရှိ repo က private ဖြစ်နေသေးပြီး နောက်ပိုင်း public ဖြစ်လာနိုင်တယ် — repo ထဲမှာ code (MIT) ပဲ ထည့်ပြီး weights တွေကို `.cache/` ထဲမှာပဲ ထားပါ။
+- Model ဖိုင် သို့မဟုတ် token/key များ commit မလုပ်ပါနဲ့။ ဒီ repo က public ဖြစ်တဲ့အတွက် repo ထဲမှာ code (MIT) ပဲ ထည့်ပြီး weights တွေကို `.cache/` ထဲမှာပဲ ထားပါ။

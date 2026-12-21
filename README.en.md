@@ -9,9 +9,11 @@ through your speakers, a virtual microphone, or a LAN browser stream.
 > [GUI_GUIDE.md](GUI_GUIDE.md) · Models & licenses: [MODELS_USAGE.md](MODELS_USAGE.md) ·
 > Model install runbook: [MODELS.md](MODELS.md)
 
-> **Project status:** personal project, shared as-is; support and fixes are
-> best-effort. The GitHub repository is currently **private** — access is by
-> invite; issues and pull requests from collaborators are welcome.
+> **Project status:** personal **open-source (MIT)** project, shared as-is;
+> support and fixes are best-effort. The GitHub repository is **public** —
+> clone/fork freely; issues and pull requests are welcome.
+
+![Myanmar Live Translator — Web GUI](docs/screenshot.png)
 
 ## Use cases
 

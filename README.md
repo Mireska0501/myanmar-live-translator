@@ -2,7 +2,9 @@
 
 **English:** [README.en.md](README.en.md) · **License:** [MIT](LICENSE) · **GUI guide:** [GUI_GUIDE.md](GUI_GUIDE.md) · **Models:** [MODELS_USAGE.md](MODELS_USAGE.md) · [MODELS.md](MODELS.md) · **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md) · **Security:** [SECURITY.md](SECURITY.md)
 
-> **Project status:** ကိုယ်ပိုင် project ဖြစ်ပြီး ရှိသလောက် မျှဝေထားတာပါ — support/fix က best-effort ပါ။ GitHub repo က လက်ရှိ **private** ဖြစ်ပြီး invite နဲ့ ဝင်ရတယ်; collaborator တွေရဲ့ issue/PR ကို ကြိုဆိုပါတယ်။
+> **Project status:** ကိုယ်ပိုင် **open source (MIT)** project ဖြစ်ပြီး ရှိသလောက် မျှဝေထားတာပါ — support/fix က best-effort ပါ။ GitHub repo က **public** ဖြစ်တဲ့အတွက် clone/fork လုပ်လို့ရပြီး; issue/PR ကို ကြိုဆိုပါတယ်။
+
+![Myanmar Live Translator — Web GUI](docs/screenshot.png)
 
 ## 🎯 ဘယ်လိုနေရာတွေမှာ သုံးလို့ရလဲ (Use cases)
 

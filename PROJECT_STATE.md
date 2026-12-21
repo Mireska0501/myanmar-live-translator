@@ -38,17 +38,20 @@ Model weights and settings live in `../.cache/` (outside git) — run
 **What "done" means here:** the user can run `live` (or `./start.sh`) and use
 all four GUI modes with real models on this Mac. No known blocking bugs.
 
-**Open-source readiness (prepared 2026-12-19, re-checked 2026-12-21; repo
-stays private — user decision 2026-12-21):**
+**Open-source release (prepared 2026-12-19, re-checked 2026-12-21; the
+user flips repo visibility to public in GitHub settings 2026-12-21):**
 MIT `LICENSE`; `README.en.md`; `CONTRIBUTING.md`; `SECURITY.md` (LAN stream
 has no auth — documented); `MODELS_USAGE.md` §6 license table (all models
 Apache-2.0 except gated VoxNexus-MT: VoxNexus Community License 1.0 + Gemma
 Terms, weights must not be redistributed); weights never in git (`.gitignore`
 also blocks `*.gguf`/`*.onnx`/`*.safetensors`/`.env`); no secrets or personal
-paths in tracked files or git history (re-scanned 2026-12-21); repo is ~1.1 MB.
-If it is ever made public: add screenshots to the READMEs, set GitHub
-topics/description, update the "private repo" wording in `MODELS.md` and this
-file, and re-check model licenses.
+paths in tracked files or git history (re-scanned 2026-12-21); repo is ~2 MB.
+Public-release prep done: all docs read as a public repo (no "private"/invite
+wording), GitHub description + topics set, `.github/FUNDING.yml` Sponsor link,
+support + author links + use cases + model credits in READMEs and GUI.
+`docs/screenshot.png` (headless-Chrome capture of the Web GUI) is embedded in
+both READMEs. Optional leftovers: a demo GIF; re-check model licenses if a
+model repo's license changes.
 
 **Open / watch items (not blocking):**
 - One-off GUI process SIGSEGV (exit 139) after Howard TTS load on 2026-12-19;
@@ -101,8 +104,8 @@ myanmar-live-translator/         the project — its own standalone git repo (br
 ```
 
 `myanmar-live-translator/` git: branch `main`, remote `origin`
-(`https://github.com/kowinhtike/myanmar-live-translator.git`, **private** — user
-decision 2026-12-21: keep private for now). Source code is [MIT](LICENSE);
+(`https://github.com/kowinhtike/myanmar-live-translator.git` — **public**;
+user flips visibility in GitHub settings 2026-12-21). Source code is [MIT](LICENSE);
 model weights are not in git. Committed/pushed through `e586cff` (2026-12-19:
 metrics, `start.sh` launcher, PTT overlay, Both Customize, Nara SAR ASR +
 latency fix, wiring fix, docs, open-source prep). **Committed 2026-12-20:**
@@ -117,8 +120,8 @@ write panel: Edit menu + `performKeyEquivalent`), plus README status note and
 removed a duplicated README header line. **Renamed 2026-12-21:** project,
 local folder, Python package and GitHub repo renamed from `live_subtitle` /
 `live-subtitle` to **Myanmar Live Translator** / `myanmar-live-translator`
-(GitHub `kowinhtike/myanmar-live-translator`, still private; GitHub redirects
-the old repo URL). Python package is now `myanmar_live_translator`; launcher
+(GitHub `kowinhtike/myanmar-live-translator`, public; GitHub redirects the
+old repo URL). Python package is now `myanmar_live_translator`; launcher
 symlinks are `live` and `myanmar-live-translator`. Run `git log -1` for the
 exact HEAD. **Do not commit, push, release or upload anything unless the user
 explicitly asks.**
@@ -379,10 +382,17 @@ unreachable.
 
 ## 6. Recent changes (newest first)
 
+- **2026-12-21 — Public-release prep**: docs rewritten for a public repo
+  (README.md/README.en.md project-status notes, `MODELS.md` clone step no
+  longer asks for `gh auth login`, PROJECT_STATE wording), GitHub description
+  + topics updated via `gh repo edit`; user flips visibility to public in
+  GitHub settings themselves. Added `docs/screenshot.png` (Web GUI) to both
+  READMEs. Tests 260 pass.
+
 - **2026-12-21 — Renamed to Myanmar Live Translator**: `live_subtitle` /
   `live-subtitle` → **Myanmar Live Translator** / `myanmar-live-translator`.
   GitHub repo renamed (`kowinhtike/live_subtitle` →
-  `kowinhtike/myanmar-live-translator`, private; old URL redirects), local
+  `kowinhtike/myanmar-live-translator`, public; old URL redirects), local
   folder `myanmar-live-translator/`, Python package `src/live_subtitle/` →
   `src/myanmar_live_translator/` (imports, `-m`, `run.sh`, `pyproject.toml`
   name + script `myanmar-live-translator`), launcher symlinks `live` +
