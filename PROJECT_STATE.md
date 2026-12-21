@@ -388,8 +388,12 @@ unreachable.
   (`custom:` URL → GitHub Sponsor button,
   shown once the repo is public). Developer credit **Win Htike** added in the
   READMEs, GUI footer, `CONTRIBUTING.md`, `pyproject.toml` (`authors`) and
-  `LICENSE` (`Copyright (c) 2026 Win Htike`, `MODELS_USAGE.md` §6 too). No
-  behaviour change; tests still 260.
+  `LICENSE` (`Copyright (c) 2026 Win Htike`, `MODELS_USAGE.md` §6 too).
+  Author credit line added to READMEs / CONTRIBUTING / GUI credits:
+  "Author & Maintainer: Win Htike · Code written with AI assistance
+  (WorkBuddy AI — mainly DeepSeek-V4.1-Flash-1214, ~80%, and Hy4 Flash) —
+  idea, design decisions, testing and maintenance by Win Htike · built over
+  4 days." No behaviour change; tests still 260.
 
 - **2026-12-21 — Write-to-talk text shortcuts fix (⌘A / ⌘V / ⌘C / ⌘X)**:
   user reported ⌘A (select all) and ⌘V (paste) did nothing in the Write-to-talk

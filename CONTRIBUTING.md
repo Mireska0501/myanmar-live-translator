@@ -66,6 +66,11 @@ The project is free under the MIT License (author: Win Htike). An optional
 a VPN; donations are never required). Contributing code, docs, or bug reports
 is equally welcome and never depends on a donation.
 
+**Author & Maintainer:** Win Htike · Code written with AI assistance
+(WorkBuddy AI — mainly DeepSeek-V4.1-Flash-1214, ~80%, and Hy4 Flash) —
+idea, design decisions, testing and maintenance by Win Htike · built over
+4 days.
+
 Author links: [GitHub](https://github.com/kowinhtike) ·
 [TikTok](https://www.tiktok.com/@itbywinhtikeofficial) ·
 [YouTube](https://www.youtube.com/@itbywinhtikeofficial) ·

@@ -108,6 +108,11 @@ Built by **Win Htike**. This project took a lot of time to build. If you find
 it useful, you can treat me to a cup of tea (လက်ဖက်ရည်) — the page collects
 the usual Myanmar payment methods, so you can pay whatever you can:
 
+> **Author & Maintainer:** Win Htike · Code written with AI assistance
+> (WorkBuddy AI — mainly DeepSeek-V4.1-Flash-1214, ~80%, and Hy4 Flash) —
+> idea, design decisions, testing and maintenance by Win Htike · built over
+> 4 days.
+
 👉 **https://donate-win.netlify.app/**
 
 - Donations are **completely optional** — the app and all its features stay

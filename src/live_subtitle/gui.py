@@ -2198,6 +2198,8 @@ license အားလုံးက သက်ဆိုင်ရာ ဖန်တီ�
 | MyTranslation_300M_Base | EN↔MY translator option · Both EN→MY default | [freococo/MyTranslation_300M_Base](https://huggingface.co/freococo/MyTranslation_300M_Base) | Apache-2.0 |
 
 **Built with:** Gradio · MLX · mlx-audio · mlx_qwen3_asr · PyTorch · ONNX Runtime · pyidaungsu · misaki · spaCy · ffmpeg · BlackHole 2ch/16ch
+
+**Author & Maintainer:** Win Htike · Code written with AI assistance (WorkBuddy AI — mainly DeepSeek-V4.1-Flash-1214, ~80%, and Hy4 Flash) — idea, design decisions, testing and maintenance by Win Htike · built over 4 days.
 """
 
 
