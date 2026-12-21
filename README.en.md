@@ -13,6 +13,41 @@ through your speakers, a virtual microphone, or a LAN browser stream.
 > best-effort. The GitHub repository is currently **private** — access is by
 > invite; issues and pull requests from collaborators are welcome.
 
+## Use cases
+
+- **Language learners** — speak Burmese and get English text + voice
+  instantly (speaking / pronunciation practice); watch English YouTube,
+  podcasts and movies with Burmese subtitles + Burmese voice (listening);
+  **Both Customize** for two-way conversation practice (one side speaks
+  English, you reply in Burmese); **Write-to-talk** to type a phrase and
+  see/hear its translation without using the mic.
+- **Video / content creators** — turn a Burmese voice-over into English voice
+  + text for an international audience (BlackHole virtual mic → OBS); go live
+  on TikTok / YouTube / OmeTV and speak Burmese while foreign viewers hear
+  English; dub English videos or lectures with a Burmese voice; type instead
+  of speaking at night (Write-to-talk).
+- **Talking to the world** — in Zoom / Google Meet / Discord calls, speak
+  Burmese through the virtual mic and the other side hears English; OmeTV /
+  video chat / client calls / interview practice; freelancers and online
+  sellers; a travel interpreter.
+- **Education, family and children** — teachers explain in Burmese and output
+  English text + voice; bilingual family / diaspora conversations; **children**
+  can watch international videos (songs, cartoons, educational channels,
+  English storybooks) with Burmese subtitles + Burmese voice via EN→MY, even
+  before they know English; early readers can follow the floating subtitle
+  window; no account, no cloud — the child's voice and viewing stay on the
+  device.
+- **Accessibility / daily life** — live subtitles for the hard of hearing
+  (floating window); Write-to-talk lets people who have difficulty speaking
+  (or prefer not to use their voice) type and have the app speak for them;
+  Burmese speakers who don't know English can speak Burmese and get English.
+- **Work / information** — follow English lectures, webinars and meetings
+  with Burmese subtitles; listen to Burmese news / YouTube in English
+  (MY→EN); interview notes (with consent).
+- **Privacy / offline** — audio and text never leave the machine → safe for
+  work, medical or legal conversations; runs without internet once models
+  are downloaded; LAN stream (`:8765`) to a phone or other device.
+
 ## Features
 
 - **EN → MY**: system audio (BlackHole) or mic → Qwen3-ASR-0.6B (MLX) →

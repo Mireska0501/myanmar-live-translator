@@ -4,6 +4,16 @@
 
 > **Project status:** ကိုယ်ပိုင် project ဖြစ်ပြီး ရှိသလောက် မျှဝေထားတာပါ — support/fix က best-effort ပါ။ GitHub repo က လက်ရှိ **private** ဖြစ်ပြီး invite နဲ့ ဝင်ရတယ်; collaborator တွေရဲ့ issue/PR ကို ကြိုဆိုပါတယ်။
 
+## 🎯 ဘယ်လိုနေရာတွေမှာ သုံးလို့ရလဲ (Use cases)
+
+- **ဘာသာစကား လေ့လာသူများ** — မြန်မာလိုပြောပြီး English စာသား + အသံ ချက်ချင်းထွက် (speaking / pronunciation practice); English YouTube, podcast, movie ကို မြန်မာစာသား + မြန်မာအသံနဲ့ နားထောင် (listening); **Both Customize** နဲ့ တစ်ဖက်က English ပြော၊ ကိုယ်က မြန်မာလိုပြန်ပြီး စကားပြောလေ့ကျင့်; **Write-to-talk** နဲ့ မသိတဲ့ စာသားကို ရိုက်ထည့်ပြီး ဘာသာပြန်/အသံထွက် နားထောင် (mic မလို)
+- **Video creator / content creator များ** — မြန်မာ voice-over ကို English အသံ + စာသားနဲ့ နိုင်ငံတကာ audience ဆီ ပို့ (BlackHole virtual mic → OBS/recording); TikTok Live / YouTube Live / OmeTV မှာ မြန်မာလိုပြောရင် နိုင်ငံခြားကြည့်သူတွေ English အသံနဲ့ ကြား; English video/lecture ကို မြန်မာအသံနဲ့ ပြန်ပြော (dubbing); ညဘက်/တိတ်ဆိတ်ချိန် Write-to-talk နဲ့ စာရိုက်ပြီး အသံထွက်
+- **နိုင်ငံတကာနဲ့ ဆက်ဆံရေး** — Zoom / Google Meet / Discord ခေါ်ဆိုမှုမှာ virtual mic ကနေ မြန်မာလိုပြောရင် ဟိုဘက်က English ကြား; OmeTV / video chat / client call / interview practice; freelancer နဲ့ online seller; ခရီးသွားစဉ် interpreter
+- **ပညာရေး / မိသားစု / ကလေးသူငယ်များ** — ဆရာ/ကျူရှင် မြန်မာလိုရှင်းပြပြီး English စာသား/အသံ ထုတ်; နိုင်ငံခြားမှာ နေတဲ့ မြန်မာ / မြန်မာမှာ နေတဲ့ နိုင်ငံခြားသားနဲ့ နှစ်ဘက်သုံးဘာသာပြော; **ကလေးသူငယ်များ** — နိုင်ငံတကာ video (သီချင်း၊ ကာတွန်း၊ ပညာပေး channel၊ English ပုံပြင်) ကို EN→MY နဲ့ မြန်မာစာသား + မြန်မာအသံနဲ့ ကြည့်နိုင်တာမို့ အင်္ဂလိပ်စာ မတတ်သေးတဲ့ ကလေးတွေလည်း နားလည်နိုင်မယ်; ဖတ်တတ်ပြီးသား ကလေးအတွက် floating subtitle window နဲ့ စာဖတ်လေ့ကျင့်နိုင်; account မလို၊ cloud မတက်၊ ကလေးရဲ့ အသံ/ကြည့်တဲ့အကြောင်းအရာ ဘယ်မှ မပို့ — မိဘတွေ စိတ်ချရ
+- **Accessibility / နေ့စဉ်ဘဝ** — နားမကြားသူများအတွက် တိုက်ရိုက်စာတန်း (floating subtitle window); စကားပြောရခက်သူ / အသံမထွက်ချင်သူ Write-to-talk နဲ့ စာရိုက်ပြီး အသံထွက်စေ; အင်္ဂလိပ်စာ မတတ်သူ မြန်မာလိုပြောပြီး English စာသား/အသံ ရ
+- **အလုပ် / သတင်းအချက်အလက်** — English lecture / webinar / meeting ကို မြန်မာစာသားနဲ့ လိုက်နာ; မြန်မာ news / YouTube ကို English အသံနဲ့ နားထောင် (MY→EN); တွေ့ဆုံမေးမြန်းမှု မှတ်တမ်း (ခွင့်ပြုချက်ရှိရင်)
+- **ကိုယ်ပိုင်လုံခြုံမှု / offline** — audio နဲ့ စာသား cloud မတက် (local ပဲ) → အလုပ်၊ ဆေးဘက်ဆိုင်ရာ၊ ဥပဒေရေးရာ စကားဝိုင်းတွေအတွက် စိတ်ချရ; model download ပြီးရင် internet မလိုဘဲ run; LAN stream (`:8765`) နဲ့ ဖုန်း/တခြားစက်က နားထောင်
+
 ## တစ်ချက်တည်း run (အလွယ်ဆုံး)
 
 ```bash
