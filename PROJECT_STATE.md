@@ -1,6 +1,6 @@
 # PROJECT_STATE.md — live_subtitle current state
 
-Snapshot for AI agents (last updated: 2026-12-21 00:25, Asia/Yangon).
+Snapshot for AI agents (last updated: 2026-12-21 11:40, Asia/Yangon).
 **Read this file first** — §0 is the one-screen handoff. Deeper reference:
 `MODELS_USAGE.md` (every AI model → where/how it is used: mode, pipeline
 stage, code file, runtime, default), `MODELS.md` (model install runbook),
@@ -14,8 +14,8 @@ page, settings, troubleshooting), `README.en.md` (English quick start),
 
 **Overall: feature-complete and working on macOS (Apple Silicon).** Every
 requested feature is implemented, covered by tests (**260 passed**, ~20 s)
-and smoke-tested live in the GUI. The last pushed commit is `d319b92`; the
-**Write-to-talk** work (2026-12-21) is in the working tree, not committed yet
+and smoke-tested live in the GUI. The last pushed commit is `6604871`
+(Write-to-talk + overlay Edit-shortcut fix, 2026-12-21); working tree clean
 (see §2). Model weights and settings live in `../.cache/` (outside git) — run
 `MODELS.md` steps if a model is missing.
 
@@ -101,19 +101,22 @@ live_subtitle/         the project — its own standalone git repo (branch main)
 ```
 
 `live_subtitle/` git: branch `main`, remote `origin`
-(`https://github.com/kowinhtike/live_subtitle.git`, **currently private** —
-planned to be opened later). Source code is [MIT](LICENSE); model weights are
-not in git. Committed/pushed through `e586cff` (2026-12-19: metrics,
-`start.sh` launcher, PTT overlay, Both Customize, Nara SAR ASR + latency fix,
-wiring fix, docs, open-source prep). **Committed 2026-12-20:** Customize
-Models push-to-talk support (`cli.run(gate=...)`, `_run` overlay wiring,
-`UtteranceChunker.reset()`, tests, docs) and the draggable PTT panel (top
-drag bar + position memory in `.cache/ptt_window.json`), pushed as `d319b92`.
-**Uncommitted (2026-12-21):** Write-to-talk window (separate text-field popup,
-typed text bypasses ASR/VAD/gate, PTT + Write combinable, `PTT_MODE`,
-`typed_queue`, `_handle_text`, tests 239 → 260, docs). Run `git log -1` for
-the exact HEAD. **Do not commit, push, release or upload anything unless the
-user explicitly asks.**
+(`https://github.com/kowinhtike/live_subtitle.git`, **private** — user
+decision 2026-12-21: keep private for now). Source code is [MIT](LICENSE);
+model weights are not in git. Committed/pushed through `e586cff` (2026-12-19:
+metrics, `start.sh` launcher, PTT overlay, Both Customize, Nara SAR ASR +
+latency fix, wiring fix, docs, open-source prep). **Committed 2026-12-20:**
+Customize Models push-to-talk support (`cli.run(gate=...)`, `_run` overlay
+wiring, `UtteranceChunker.reset()`, tests, docs) and the draggable PTT panel
+(top drag bar + position memory in `.cache/ptt_window.json`), pushed as
+`d319b92`. **Committed/pushed 2026-12-21 (`6604871`):** Write-to-talk window
+(separate text-field popup, typed text bypasses ASR/VAD/gate, PTT + Write
+combinable, `PTT_MODE`, `typed_queue`, `_handle_text`, tests 239 → 260, docs)
+and the overlay Edit-shortcut fix (`Cmd+A/C/V/X/Z` in the non-activating
+write panel: Edit menu + `performKeyEquivalent`), plus README status note and
+removed a duplicated README header line. Run `git log -1` for the exact HEAD.
+**Do not commit, push, release or upload anything unless the user explicitly
+asks.**
 
 ### Source files (`live_subtitle/src/live_subtitle/`)
 
@@ -388,7 +391,8 @@ unreachable.
   sent `say 1 abc` (paste ignored); after fix `abc` + ⌘V → `abcPASTED-TEXT`,
   `xyz` + ⌘A + ⌘V → `PASTED-TEXT`, `hello` + ⌘A + typing → replaced,
   `copy-me` + ⌘A + ⌘C + ⌫ + ⌘V → `copy-me`, `cutme` + ⌘A + ⌘X + ⌘V×2 →
-  `cutmecutme`. No Python change; tests still 260.
+  `cutmecutme`. No Python change; tests still 260. Committed/pushed as
+  `6604871`.
 
 - **2026-12-21 — Write-to-talk window (typed-text popup, PTT + Write
   combinable)**: added the second overlay mode on top of Push-to-talk.
@@ -434,7 +438,7 @@ unreachable.
   (process exits); real-model check (`run_my_to_en` + MyanmarTranslator):
   typed `မင်္ဂလာပါ။` translate ON → `EN: Greetings.`, typed English with
   translate OFF → emitted as-is, 0.2 s, ASR never called. Saved settings
-  restored. Not committed/pushed.
+  restored. Committed/pushed as `6604871` (with the overlay Edit-shortcut fix).
 
 - **2026-12-20 — Draggable push-to-talk panel**: the PTT popup is no longer
   fixed top-right. `tools/PTTWindow.swift`: panel is now 244×68 with a 20 pt
@@ -451,7 +455,7 @@ unreachable.
   Verified: compiled helper launched with saved position renders at that spot
   (screenshot); live GUI smoke (`m0zSfl`) custom+mic+PTT → panel shows
   top-right with top bar dots + button, process alive, Stop clean; saved
-  settings restored. Docs updated. Not committed/pushed.
+  settings restored. Docs updated. Pushed as `d319b92`.
 
 - **2026-12-20 — Push-to-talk overlay for Customize Models**: the hold-to-talk
   popup now also works in Customize Models whenever Source = Microphone (any
@@ -476,7 +480,7 @@ unreachable.
   short-word min_seconds; fixed EN→MY ignores PTT). Live smoke (`k64rOB`):
   `/on_toggle` custom + mic + qwen3 + ptt → status
   `🎤 PTT — ဖိထားပြီး ပြောပါ · Microphone`, Stop clean; saved settings
-  restored afterwards. Docs updated. Not committed/pushed.
+  restored afterwards. Docs updated. Pushed as `d319b92`.
 
 - **2026-12-19 — Nara SAR latency fix without mid-speech emission
   (background partial decode + own pause)**: `NaraSarASR` now re-decodes the
