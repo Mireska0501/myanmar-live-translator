@@ -88,6 +88,23 @@ cd live_subtitle
       ခလုတ်ရဲ့ အပေါ်ဘက်က အစက်လေး ၃ ခုပါ bar ကို ဖိဆွဲပြီး လိုချင်တဲ့နေရာ ရွှေ့ပါ
       (ခလုတ်ကို ဖိတာက ဖမ်းတာ၊ bar ကို ဖိတာက ရွှေ့တာ)။ ရွှေ့ထားတဲ့ နေရာကို
       မှတ်ထားပြီး နောက် session မှာ အတိုင်းပြန်ပေါ်တယ် (`.cache/ptt_window.json`)။
+    - **⌨️ Write-to-talk window (MY→EN / Customize — စာသားရိုက်ပြီး ပို့)** —
+      default ပိတ်။ ခြစ်ထားပြီး **▶ Start** နှိပ်မှ သီးခြား text-field window
+      တစ်ခု (PTT နဲ့ မတူတဲ့ window အသစ်) ပေါ်လာမယ် — စာသားရိုက်ပြီး Enter နှိပ်ရင်
+      ချက်ချင်းပို့တယ် (mic မဖမ်းဘဲ၊ ASR မသုံးဘဲ)။ **MY→EN** leg (Both ရဲ့
+      MY→EN leg အပါ) နဲ့ **Customize Models (Source = Microphone — ဘယ်
+      language pair မဆို)** တို့မှာ အလုပ်လုပ်တယ်; ပုံမှန် EN→MY နဲ့ system audio
+      (BlackHole) session တွေမှာ မပေါ်ဘူး။ Window ထဲက **✓ ဘာသာပြန်** checkbox
+      (default ON) — ON ဆိုရင် ရွေးထားတဲ့ input language → output language
+      ဘာသာပြန်ပြီး TTS ဖတ်မယ်; OFF ဆိုရင် ရိုက်ထားတဲ့စာသားကို output
+      language အတိုင်း တိုက်ရိုက်ဖတ်မယ် (ဘာသာမပြန်)။ Enter နှိပ်ပြီးရင် focus က
+      text field ထဲမှာပဲ ဆက်ရှိမယ် (ဆက်ရိုက်လွယ်အောင်); Esc သို့မဟုတ် အပြင်
+      နှိပ်မှ focus လွှတ်မယ်။ ပို့ပြီးရင် `⏳ …` → `✓ ပို့ပြီး` (မပို့ရင်
+      `⚠️ မပို့ရ`) ခဏပြမယ်။ PTT နဲ့ Write ကို တွဲခြစ်လည်း ရတယ် (window
+      နှစ်ခု သီးခြားပေါ်မယ်); Write ခြစ်ပြီး PTT မခြစ်ရင် session တစ်ခုလုံး mic
+      ကို လုံးဝမဖမ်းဘူး — ရိုက်ထည့်တဲ့စာသားပဲ ပို့မယ်။ နေရာရွှေ့ရန်: အပေါ်က
+      အစက်လေး ၃ ခုပါ bar ကို ဖိဆွဲပါ (`.cache/write_window.json` မှာ မှတ်ထား);
+      checkbox အခြေအနေကို `.cache/write_settings.json` မှာ မှတ်ထားတယ်။
     - **Advanced diagnostics / အဆင့်မြင့် တိုင်းတာချက်** — ဖွင့်ရင် p95 latency,
       queue depth, error count, uptime စတဲ့ အသေးစိတ် box ပေါ်လာမယ် (default
       ပိတ်)။
@@ -122,9 +139,12 @@ cd live_subtitle
    mic တစ်ခ်ခု)
 3. Audio output = **Virtual mic (BlackHole 16ch)** (OmeTV/Meet ရဲ့ mic အဖြစ်
    သုံးရန်) သို့မဟုတ် **Speakers** / **Browser Stream**
-4. လိုရင် Options → **🎤 Push-to-talk overlay** ခြစ်
+4. လိုရင် Options → **🎤 Push-to-talk overlay** / **⌨️ Write-to-talk window**
+   ခြစ် (တစ်ခုတည်း သို့မဟုတ် နှစ်ခုလုံး)
 5. **▶ Start** → စကားပြော (PTT ဆိုရင် ညာဘက်အပေါ်ထောင့်က ခလုတ်ကို ဖိထားပြီး
-   ပြော၊ လွှတ်လိုက်ရင် English ထွက်မယ်)
+   ပြော၊ လွှတ်လိုက်ရင် English ထွက်မယ်)။ Write-to-talk ဆိုရင် ပေါ်လာတဲ့
+   window ထဲမှာ မြန်မာစာသား ရိုက်ပြီး Enter နှိပ်လိုက်ရင် English ထွက်မယ်
+   (တိတ်ဆိတ်ချိန်/ညဘက် စာရိုက်ပြီး ပြောချင်ရင် သုံးရန်)။
 
 ### C. Customize Models — ဘာသာစကား/model ကိုယ်တိုင်ရွေး
 
@@ -140,6 +160,11 @@ cd live_subtitle
    ခလုတ်လေး ပေါ်လာမယ်; ဖိထားစဉ်ပဲ mic နားထောင်ပြီး လွှတ်လိုက်တာနဲ့
    ရွေးထားတဲ့ output language ကို ချက်ချင်း ဘာသာပြန်ပေးမယ် (default ပိတ် —
    ခြစ်ထားပြီး Start နှိပ်မှ အလုပ်လုပ်တယ်)
+6. **⌨️ Write-to-talk** လိုရင်လည်း Source = **Microphone** နဲ့ Options →
+   **⌨️ Write-to-talk window** ခြစ်ပါ → Start နှိပ်ရင် text-field window
+   ပေါ်လာမယ်; ရိုက်ပြီး Enter နှိပ်ရင် ရွေးထားတဲ့ output language ကို
+   ဘာသာပြန်ပြီး (checkbox ON) TTS ဖတ်မယ်; checkbox OFF ဆိုရင် ရိုက်ထားတာ
+   အတိုင်း output voice နဲ့ ဖတ်မယ်။ PTT နဲ့ တွဲသုံးလို့လည်း ရတယ်။
 
 ### D. Both Customize — EN→MY + MY→EN တစ်ပြိုင်တည်း (OmeTV/Meet)
 
@@ -152,7 +177,9 @@ cd live_subtitle
    ကနေ ထွက်တဲ့ မြန်မာအသံ mic ထဲ ပြန်ဝင်ရင် echo ဖြစ်တယ်။ BlackHole 2ch
    (system input) နဲ့ virtual mic (BlackHole 16ch) မတူရမယ်။
 4. **▶ Start** → စာသား box နှစ်စုံ၊ floating window နှစ်ခု (ခြစ်ထားရင်) နဲ့
-   history `[en2my]`/`[my2en]` tags တွေ တွေ့ရမယ်။
+   history `[en2my]`/`[my2en]` tags တွေ တွေ့ရမယ်။ Options က **🎤 PTT** /
+   **⌨️ Write-to-talk** popup တွေကတော့ **MY→EN (mic) leg** ကိုပဲ သက်ရောက်တယ်
+   (EN→MY leg က ဆက်နားထောင်နေတယ်)။
 
 ## ၄။ LAN page (`http://<Mac-IP>:8765/`) — Browser Stream
 
@@ -175,7 +202,10 @@ cd live_subtitle
 | `.cache/both_models.json` | Both Customize model ၆ ခု |
 | `.cache/both_routing.json` | Both mode device ရွေးချယ်မှု (mic, speaker, virtual) |
 | `.cache/output_settings.json` | Audio output checkbox + speaker/virtual device |
-| `.cache/ui_settings.json` | Push-to-talk overlay checkbox |
+| `.cache/ui_settings.json` | Push-to-talk + Write-to-talk checkbox (`ptt`, `write`) |
+| `.cache/ptt_window.json` | PTT panel ရွှေ့ထားတဲ့ နေရာ |
+| `.cache/write_window.json` | Write-to-talk window ရွှေ့ထားတဲ့ နေရာ |
+| `.cache/write_settings.json` | Write-to-talk `✓ ဘာသာပြန်` checkbox အခြေအနေ |
 
 Page reload / app restart လုပ်လည်း အတိုင်းပြန်ပေါ်တယ်။
 

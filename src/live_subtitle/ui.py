@@ -15,6 +15,10 @@ PTT_SWIFT_SOURCE = REPO_ROOT / "tools" / "PTTWindow.swift"
 PTT_BINARY = REPO_ROOT / ".cache" / "bin" / "PTTWindow"
 # Last dragged position of the PTT panel (JSON {"x","y"}, Cocoa coordinates).
 PTT_POSITION_PATH = REPO_ROOT / ".cache" / "ptt_window.json"
+# Last dragged position of the Write-to-talk window (JSON {"x","y"}).
+WRITE_POSITION_PATH = REPO_ROOT / ".cache" / "write_window.json"
+# Write-to-talk "ဘာသာပြန်" checkbox state (JSON {"translate": bool}).
+WRITE_SETTINGS_PATH = REPO_ROOT / ".cache" / "write_settings.json"
 
 
 class SubtitleWindowError(RuntimeError):
@@ -126,21 +130,29 @@ class SubtitleWindow:
 
 
 class PTTOverlay:
-    """Small always-on-top "hold to talk" button (top-right corner).
+    """Always-on-top mic overlay helper (Push-to-talk and/or Write-to-talk).
 
+    ``mode`` picks which windows the helper opens: ``"ptt"`` (hold-to-talk
+    button), ``"write"`` (separate text-field window) or ``"both"``.
     Pressing the button makes the helper print ``down`` (on_press); releasing
-    it prints ``up`` (on_release).  Python can send ``idle`` / ``busy`` /
-    ``quit`` back over stdin to change the button state.
+    it prints ``up`` (on_release).  Sending text from the Write-to-talk window
+    prints ``say<TAB><0|1><TAB>text`` (on_text(text, translate)); Python
+    answers ``ok`` / ``err`` so the window can show a short status.  Python
+    can send ``idle`` / ``busy`` / ``ok`` / ``err`` / ``quit`` back over stdin.
     """
 
     def __init__(
         self,
         on_press: Callable[[], None] | None = None,
         on_release: Callable[[], None] | None = None,
+        on_text: Callable[[str, bool], bool] | None = None,
+        mode: str = "ptt",
         font: str = "Myanmar Sans Pro",
     ) -> None:
         self.on_press = on_press
         self.on_release = on_release
+        self.on_text = on_text
+        self.mode = mode if mode in ("ptt", "write", "both") else "ptt"
         self.font = font
         self._process: subprocess.Popen[str] | None = None
         self._reader: threading.Thread | None = None
@@ -154,7 +166,10 @@ class PTTOverlay:
             raise PTTOverlayError(str(exc)) from exc
         environment = dict(os.environ)
         environment["SUBTITLE_FONT"] = self.font
+        environment["PTT_MODE"] = self.mode
         environment["PTT_POSITION_FILE"] = str(PTT_POSITION_PATH)
+        environment["WRITE_POSITION_FILE"] = str(WRITE_POSITION_PATH)
+        environment["WRITE_SETTINGS_FILE"] = str(WRITE_SETTINGS_PATH)
         self._process = subprocess.Popen(
             [str(binary)],
             stdin=subprocess.PIPE,
@@ -181,20 +196,31 @@ class PTTOverlay:
         except (OSError, ValueError):
             pass
 
-    def _handle_line(self, line: str) -> None:
-        command = line.strip()
-        if command == "down":
-            callback = self.on_press
-        elif command == "up":
-            callback = self.on_release
-        else:
-            return
+    def _fire(self, callback: Callable[..., Any] | None, *args: Any) -> bool:
         if callback is None:
-            return
+            return False
         try:
-            callback()
+            return bool(callback(*args))
         except Exception:
-            pass
+            return False
+
+    def _handle_line(self, line: str) -> None:
+        command = line.rstrip("\r\n")
+        stripped = command.strip()
+        if stripped == "down":
+            self._fire(self.on_press)
+        elif stripped == "up":
+            self._fire(self.on_release)
+        elif command.startswith("say\t"):
+            parts = command.split("\t", 2)
+            if len(parts) != 3:
+                return
+            text = parts[2].strip()
+            translate = parts[1].strip() != "0"
+            ok = False
+            if text and self.on_text is not None:
+                ok = self._fire(self.on_text, text, translate)
+            self.set_state("ok" if ok else "err")
 
     def set_state(self, state: str) -> None:
         process = self._process

@@ -289,6 +289,7 @@ def run_my_to_en(
     target_code: str = "EN",
     speak_source: bool = False,
     gate: Any | None = None,
+    typed_queue: Any | None = None,
 ) -> None:
     """Run the MY -> EN pipeline until the source ends or ``should_stop`` is set.
 
@@ -323,7 +324,11 @@ def run_my_to_en(
     push-to-talk: while it is closed all incoming audio is dropped before the
     VAD/ASR (nothing is transcribed, translated or spoken); opening it starts
     a fresh ASR session and closing it finalizes the utterance immediately
-    instead of waiting for the silence/settle timeout.
+    instead of waiting for the silence/settle timeout.  ``typed_queue``
+    (optional) receives ``(text, translate)`` tuples from the Write-to-talk
+    window: each one is queued like a final transcript (translated when
+    ``translate`` is True, spoken as-is otherwise) without touching the ASR,
+    the VAD or the repetition guards.
     """
     # Bounded so a slow translator/TTS never piles up stale sentences in RAM.
     jobs: queue.Queue[tuple[str, str] | None] = queue.Queue(maxsize=8)
@@ -403,11 +408,14 @@ def run_my_to_en(
                 # User pressed Stop: discard queued work without translating,
                 # speaking or publishing.
                 continue
-            source_text, target_text = item
+            source_text, target_text = item[:2]
+            # Typed text from the Write-to-talk window (see typed_queue below):
+            # the user's exact words, so the repetition guards are skipped.
+            typed = bool(item[2]) if len(item) > 2 else False
             if not translate and not speak_source:
                 if window is not None and not stopping():
                     try:
-                        window.show("", source_text)
+                        window.show("", target_text or source_text)
                     except Exception:
                         pass
                 continue
@@ -424,7 +432,8 @@ def run_my_to_en(
                         metrics.count_error("translate")
                         emit(f"[{time.strftime('%H:%M:%S')}] translation error: {exc}")
                         continue
-            target_text = collapse_repetitions(target_text)
+            if not typed:
+                target_text = collapse_repetitions(target_text)
             if not target_text or stopping():
                 continue
             stamp = time.strftime("%H:%M:%S")
@@ -506,6 +515,38 @@ def run_my_to_en(
 
     worker = threading.Thread(target=worker_loop, daemon=True, name="my2en-tts")
     worker.start()
+    typed_stop = threading.Event()
+    typed_thread: threading.Thread | None = None
+    if typed_queue is not None:
+
+        def typed_loop() -> None:
+            while not typed_stop.is_set() and not stopping():
+                try:
+                    item = typed_queue.get(timeout=0.2)
+                except queue.Empty:
+                    continue
+                if item is None:
+                    return
+                try:
+                    text, translate_typed = item
+                except (TypeError, ValueError):
+                    continue
+                text = " ".join(str(text or "").split())
+                if not text or stopping():
+                    continue
+                if translate_typed:
+                    # Same path as a final transcript (source language text).
+                    stamp = time.strftime("%H:%M:%S")
+                    emit(f"[{stamp}] {source_code}: {text}")
+                    put_job((text, "", True))
+                else:
+                    # Typed in the output language: speak it as-is.
+                    put_job(("", text, True))
+
+        typed_thread = threading.Thread(
+            target=typed_loop, daemon=True, name="typed-text"
+        )
+        typed_thread.start()
     segmenter = StreamingSegmenter()
     last_partial = ""
     unchanged = 0.0
@@ -694,6 +735,9 @@ def run_my_to_en(
                 if on_partial is not None:
                     on_partial("")
     finally:
+        typed_stop.set()
+        if typed_thread is not None:
+            typed_thread.join(timeout=2.0)
         stopped = stopped or stopping()
         if stopped:
             # On Stop, discard queued sentences without translating/speaking.

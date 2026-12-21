@@ -1,6 +1,6 @@
 # PROJECT_STATE.md — live_subtitle current state
 
-Snapshot for AI agents (last updated: 2026-12-20 21:45, Asia/Yangon).
+Snapshot for AI agents (last updated: 2026-12-21 00:25, Asia/Yangon).
 **Read this file first** — §0 is the one-screen handoff. Deeper reference:
 `MODELS_USAGE.md` (every AI model → where/how it is used: mode, pipeline
 stage, code file, runtime, default), `MODELS.md` (model install runbook),
@@ -13,10 +13,11 @@ page, settings, troubleshooting), `README.en.md` (English quick start),
 ## 0. Status at a glance (handoff for the next agent)
 
 **Overall: feature-complete and working on macOS (Apple Silicon).** Every
-requested feature is implemented, covered by tests (**239 passed**, ~20 s)
-and smoke-tested live in the GUI. The tree is clean and pushed to
-`origin/main` (see §2). Model weights and settings live in `../.cache/`
-(outside git) — run `MODELS.md` steps if a model is missing.
+requested feature is implemented, covered by tests (**260 passed**, ~20 s)
+and smoke-tested live in the GUI. The last pushed commit is `d319b92`; the
+**Write-to-talk** work (2026-12-21) is in the working tree, not committed yet
+(see §2). Model weights and settings live in `../.cache/` (outside git) — run
+`MODELS.md` steps if a model is missing.
 
 | Feature | Status | Where |
 |---|---|---|
@@ -27,6 +28,7 @@ and smoke-tested live in the GUI. The tree is clean and pushed to
 | Floating subtitle window (AppKit helper, 2 windows in Both mode) | Done | `ui.py`, `tools/SubtitleWindow.swift` |
 | LAN audio stream + subtitle page (`:8765`, `/pcm`, `/stream`, `/subtitle`) | Done | `web.py` |
 | Push-to-talk overlay (MY→EN + Customize Models with mic source; hold to talk, off by default; drag its top bar to move, position remembered) | Done, live-tested | `tools/PTTWindow.swift`, `ui.py` (`PTTOverlay`), `cli.py` (`run(gate=...)`), `my_pipeline.py` |
+| Write-to-talk window (separate text-field popup for mic sessions in MY→EN / Customize / Both MY→EN leg; Enter sends typed text, `✓ ဘာသာပြန်` checkbox default on; drag bar + remembered position; off by default; combinable with PTT) | Done, live-smoke-tested | `tools/PTTWindow.swift`, `ui.py` (`PTTOverlay` mode/`say`), `cli.py` (`run(typed_queue=...)`, `_handle_text`), `my_pipeline.py` (`typed_queue`), `gui.py` (`Session.submit_text`) |
 | Diagnostics box (latencies, drops, queues, RSS) behind Options switch | Done | `metrics.py`, `gui.py` |
 | Help panel toggle (decluttered UI) | Done | `gui.py` (`on_help_toggle`) |
 | One-command launcher `./start.sh`, `live` command (`--install`/`--uninstall`/`--setup`) | Done | `start.sh`, `tests/test_launcher.py` |
@@ -36,15 +38,17 @@ and smoke-tested live in the GUI. The tree is clean and pushed to
 **What "done" means here:** the user can run `live` (or `./start.sh`) and use
 all four GUI modes with real models on this Mac. No known blocking bugs.
 
-**Open-source readiness (prepared 2026-12-19, repo stays private for now):**
+**Open-source readiness (prepared 2026-12-19, re-checked 2026-12-21; repo
+stays private — user decision 2026-12-21):**
 MIT `LICENSE`; `README.en.md`; `CONTRIBUTING.md`; `SECURITY.md` (LAN stream
 has no auth — documented); `MODELS_USAGE.md` §6 license table (all models
 Apache-2.0 except gated VoxNexus-MT: VoxNexus Community License 1.0 + Gemma
 Terms, weights must not be redistributed); weights never in git (`.gitignore`
-also blocks `*.gguf`/`*.onnx`/`*.safetensors`/`.env`); no secrets in git
-history; personal local paths in docs replaced with `<workspace>`. Before
-making the repo public: decide whether to keep the GitHub username/repo URL
-in docs (it is already the remote) and re-check model licenses if they change.
+also blocks `*.gguf`/`*.onnx`/`*.safetensors`/`.env`); no secrets or personal
+paths in tracked files or git history (re-scanned 2026-12-21); repo is ~1.1 MB.
+If it is ever made public: add screenshots to the READMEs, set GitHub
+topics/description, update the "private repo" wording in `MODELS.md` and this
+file, and re-check model licenses.
 
 **Open / watch items (not blocking):**
 - One-off GUI process SIGSEGV (exit 139) after Howard TTS load on 2026-12-19;
@@ -60,7 +64,7 @@ in docs (it is already the remote) and re-check model licenses if they change.
   16 GB RAM; the light default stack measured ~1.7–2.0 GB RSS.
 
 **If you pick this up:**
-1. Run the clean-env test suite (§5) — expect 239 passed.
+1. Run the clean-env test suite (§5) — expect 260 passed.
 2. Start the GUI (§5) if you need to smoke-test; in the agent environment it
    must be a background task (no `nohup &`), check `curl 127.0.0.1:7860/`.
 3. Read §4 (invariants) before touching `pipeline.py` / `my_pipeline.py`;
@@ -104,7 +108,10 @@ not in git. Committed/pushed through `e586cff` (2026-12-19: metrics,
 wiring fix, docs, open-source prep). **Committed 2026-12-20:** Customize
 Models push-to-talk support (`cli.run(gate=...)`, `_run` overlay wiring,
 `UtteranceChunker.reset()`, tests, docs) and the draggable PTT panel (top
-drag bar + position memory in `.cache/ptt_window.json`). Run `git log -1` for
+drag bar + position memory in `.cache/ptt_window.json`), pushed as `d319b92`.
+**Uncommitted (2026-12-21):** Write-to-talk window (separate text-field popup,
+typed text bypasses ASR/VAD/gate, PTT + Write combinable, `PTT_MODE`,
+`typed_queue`, `_handle_text`, tests 239 → 260, docs). Run `git log -1` for
 the exact HEAD. **Do not commit, push, release or upload anything unless the
 user explicitly asks.**
 
@@ -112,8 +119,8 @@ user explicitly asks.**
 
 | File | Role |
 |---|---|
-| `cli.py` | argparse + EN→MY main loop (`run`, `_handle_chunk`); `--direction {en2my,my2en}`; `--gui`; `--english-only`; `--virtual-device`; rejects same input/output device. `run(gate=...)` supports push-to-talk for the EN→MY-style pipeline (closed gate drops frames, press starts a fresh turn, release flushes held audio immediately; `UtteranceChunker.reset()`). |
-| `gui.py` (~3300 lines) | Gradio UI on `127.0.0.1:7860`: direction radio (`en2my`/`my2en`/`custom`/`both`), unified controls, audio output checkboxes (`stream`/`speakers`/`virtual`, order `AUDIO_MODE_ORDER`), device refresh, Start/Stop toggle, Customize Models accordion, Both Customize accordion (6 model pickers incl. EN→MY ASR + routing), **Diagnostics box** (metrics), `Session` thread + `gr.Timer(0.5)` polling, settings persistence (`CUSTOM_MODELS_PATH`, `OUTPUT_SETTINGS_PATH`, `BOTH_MODELS_PATH`, `BOTH_ROUTING_PATH`, `UI_SETTINGS_PATH`). `Session.start_both()`/`_run_both()` run two legs in parallel; thread-local `_tls.leg` + `_leg_emit()` tag lines/status per leg. Help panel hidden behind `help_btn` (`on_help_toggle`). Push-to-talk: `ptt` flag → `PTTOverlay` + `_ptt_gate` (`_ptt_press`/`_ptt_release`, `set_leg_status`); `_run_my2en` (MY→EN / Both MY→EN / custom MY→EN) and `_run` (Customize Models with a mic source, EN→MY-style pipeline) both wire the overlay + gate. |
+| `cli.py` | argparse + EN→MY main loop (`run`, `_handle_chunk`, `_handle_text`); `--direction {en2my,my2en}`; `--gui`; `--english-only`; `--virtual-device`; rejects same input/output device. `run(gate=...)` supports push-to-talk for the EN→MY-style pipeline (closed gate drops frames, press starts a fresh turn, release flushes held audio immediately; `UtteranceChunker.reset()`). `run(typed_queue=...)` starts a `typed-text` daemon thread: `(text, translate)` tuples from the Write-to-talk window go straight to `_handle_text` (no ASR/VAD/gate/de-dup; `translate=False` speaks the text as-is; a `translator_lock` serialises translator calls with `_handle_chunk`). |
+| `gui.py` (~3450 lines) | Gradio UI on `127.0.0.1:7860`: direction radio (`en2my`/`my2en`/`custom`/`both`), unified controls, audio output checkboxes (`stream`/`speakers`/`virtual`, order `AUDIO_MODE_ORDER`), device refresh, Start/Stop toggle, Customize Models accordion, Both Customize accordion (6 model pickers incl. EN→MY ASR + routing), **Diagnostics box** (metrics), `Session` thread + `gr.Timer(0.5)` polling, settings persistence (`CUSTOM_MODELS_PATH`, `OUTPUT_SETTINGS_PATH`, `BOTH_MODELS_PATH`, `BOTH_ROUTING_PATH`, `UI_SETTINGS_PATH`). `Session.start_both()`/`_run_both()` run two legs in parallel; thread-local `_tls.leg` + `_leg_emit()` tag lines/status per leg. Help panel hidden behind `help_btn` (`on_help_toggle`). Push-to-talk / Write-to-talk: `ptt`/`write` flags → `PTTOverlay` (mode `ptt`/`write`/`both`) + `_ptt_gate` (`_ptt_press`/`_ptt_release`, `set_leg_status`) + `_typed_queue` (`submit_text`, `_write_submit`); `_run_my2en` (MY→EN / Both MY→EN / custom MY→EN) and `_run` (Customize Models with a mic source, EN→MY-style pipeline) both wire the overlay + gate + typed queue. |
 | `capture.py` | `SoundDeviceSource` (bounded queue maxsize 50, drop-oldest), `WavFileSource` (ffmpeg), `list_devices()`, `reload_devices()` (serialized with `_RELOAD_LOCK` for parallel legs), `virtual_output_devices()`, `find_virtual_output()`. |
 | `vad.py` | `VoiceActivityDetector` (20 ms frames, threshold 0.003, adaptive noise floor, hangover 200 ms), `UtteranceChunker` (+ `reset()` for push-to-talk turns), `pcm_rms`. |
 | `asr.py` | `Transcriber` (Qwen3-ASR-0.6B-8bit MLX), `MockTranscriber`. |
@@ -123,25 +130,25 @@ user explicitly asks.**
 | `nara_sar_asr.py` | `NaraSarASR` (YeeNyunn/nara-sar: INT8 ONNX acoustic CPU + bundled LM beam decoder + syllable rules; utterance-level: partial re-decode every `decode_interval=1.0` s **in a background thread** (`feed()` never blocks; adaptive 2.5x last decode time; `wait_until_decoded()` for tests), display only — `stable_text=""`, `emit_while_speaking=False` because partial decodes are not prefix-stable (emitting them duplicated audio and lost subtitles); `threads=4` default; `settle_sec=0.0`, `pause_sec=0.6`, `finalize_on_pause=True`; `finish_utterance()` waits for any in-flight partial then decodes the full buffer at pause; trailing-silence trim, max 10 s chunks; `decoder=` injectable for tests). |
 | `my_translator.py` | `MyanmarTranslator` (210M-Pro, MPS bf16, `translate(text, direction=...)`), `VoxNexusMyTranslator`, `make_my_translator()`. |
 | `mytranslation.py` | `MyTranslationTranslator` (freococo/MyTranslation_300M_Base, MPS fp16, EN↔MY). |
-| `my_pipeline.py` (~750 lines) | `run_my_to_en()` + `StreamingSegmenter`, `split_sentences`, `SentenceBuffer`, `collapse_repetitions()`, `is_repetition_loop()`. Contains VAD pause+settle endpoint, **VAD no-voice discard**, repetition-loop guard, monologue cap (12 s), bounded `jobs` queue (8, drop-oldest), Stop drain, and optional **`gate`** (Event/callable) for push-to-talk: closed gate drops mic frames before VAD/ASR, opening resets the ASR session, closing finalizes immediately (no pause/settle wait). Per-ASR overrides: `settle_sec`, `emit_while_speaking`, `pause_sec` (Nara SAR 0.6), `finalize_on_pause` (finalize at VAD pause even before any partial text — needed when partial decode is async). |
+| `my_pipeline.py` (~770 lines) | `run_my_to_en()` + `StreamingSegmenter`, `split_sentences`, `SentenceBuffer`, `collapse_repetitions()`, `is_repetition_loop()`. Contains VAD pause+settle endpoint, **VAD no-voice discard**, repetition-loop guard, monologue cap (12 s), bounded `jobs` queue (8, drop-oldest), Stop drain, and optional **`gate`** (Event/callable) for push-to-talk: closed gate drops mic frames before VAD/ASR, opening resets the ASR session, closing finalizes immediately (no pause/settle wait). `typed_queue` (optional) drains `(text, translate)` tuples in a `typed-text` thread: translate=True → emit source line + job `(text, "", True)`; translate=False → job `("", text, True)` spoken as-is; `typed=True` jobs skip `collapse_repetitions` (user's exact words, no ASR/VAD/loop guards). Per-ASR overrides: `settle_sec`, `emit_while_speaking`, `pause_sec` (Nara SAR 0.6), `finalize_on_pause` (finalize at VAD pause even before any partial text — needed when partial decode is async). |
 | `metrics.py` (new) | Thread-safe runtime diagnostics: rolling stage timings (`asr`/`translate`/`tts`, last/avg/max/p95, window 40), drop counters (TTS queue, translate queue, speaker backlog, browser queue, browser backlog, no-voice, loop guard), current queue-depth gauges, error counters, uptime, smoothed input RMS + VAD noise floor, current/peak RSS via libSystem on macOS (`/proc/self/statm` on Linux, `resource` fallback). `reset()` on each new GUI session; `format_text()` = basic panel, `format_advanced_text()` = switch-gated panel. |
 | `tts.py` | `HowardSpeaker`, `HowardFloatSpeaker`, `TTSWorker`, `LocalSpeakerSink` (persistent output stream, `MAX_BACKLOG_SEC=20`, `close(drain=...)`). |
 | `kokoro.py` | `KokoroSpeaker` (Kokoro-82M 4bit MLX, `am_liam`, 24 kHz) + `KokoroStreamSpeaker` PCM adapter. |
 | `nara.py` | `NaraSpeaker` (YeeNyunn/nara-mini-v1 ONNX CPU, voice `shoon`, 24 kHz; Burmese + English) and `NaraStreamSpeaker` (int16 PCM). |
-| `ui.py` + `tools/SubtitleWindow.swift` + `tools/PTTWindow.swift` | `SubtitleWindow`: AppKit floating subtitle window; stdin `english\tburmese\tprimary`; `primary="my"` (EN→MY) vs `"en"` (MY→EN, English top). `PTTOverlay`: small always-on-top hold-to-talk panel (`PTTWindow.swift`, `NSPanel` non-activating, floating, all-spaces/fullscreen), default top-right; a 20 pt top drag bar (three dots, `DragBar` → `performDrag(with:)`) moves it anywhere, position saved to `PTT_POSITION_PATH` = `<project>/.cache/ptt_window.json` via `PTT_POSITION_FILE` env (validated against connected screens, off-screen → back to top-right); prints `down`/`up` on press/release (stdout) and accepts `idle`/`busy`/`quit` on stdin; closes on stdin EOF. Auto-compile to `.cache/bin/{SubtitleWindow,PTTWindow}`. |
+| `ui.py` + `tools/SubtitleWindow.swift` + `tools/PTTWindow.swift` | `SubtitleWindow`: AppKit floating subtitle window; stdin `english\tburmese\tprimary`; `primary="my"` (EN→MY) vs `"en"` (MY→EN, English top). `PTTOverlay` (`mode="ptt"|"write"|"both"`, env `PTT_MODE`): small always-on-top hold-to-talk panel and/or separate Write-to-talk window (`PTTWindow.swift`, `NSPanel`/`KeyPanel` non-activating, floating, all-spaces/fullscreen), default top-right; each has a 20 pt top drag bar (three dots, `DragBar` → `performDrag(with:)`) that moves it anywhere; PTT position saved to `PTT_POSITION_PATH` = `<project>/.cache/ptt_window.json` via `PTT_POSITION_FILE`, Write window position to `WRITE_POSITION_PATH` = `<project>/.cache/write_window.json` via `WRITE_POSITION_FILE`, the `✓ ဘာသာပြန်` checkbox state to `WRITE_SETTINGS_PATH` = `<project>/.cache/write_settings.json` via `WRITE_SETTINGS_FILE` (all validated against connected screens). PTT prints `down`/`up` (stdout). Write window: single-line `NSTextField` (placeholder `စာသားရိုက်ပါ… (Enter = ပို့)`), Enter sends `say\t<0|1>\t<text>` (IME-safe: only when no marked text), focus stays in the field after Enter (Esc / clicking outside releases), checkbox `ဘာသာပြန်` default ON, status label shows `⏳ …` then `✓ ပို့ပြီး` (`ok`, 1.8 s) or `⚠️ မပို့ရ` (`err`, 2.2 s). Python accepts `idle`/`busy`/`ok`/`err`/`quit` on stdin; closes on stdin EOF. Auto-compile to `.cache/bin/{SubtitleWindow,PTTWindow}`. |
 | `web.py` (586 lines) | `StreamHub` (subscriber queues maxsize 20), `StreamTTSWorker` (queue maxsize 3, drop-new), HTTP server (`/`, `/subtitle`, `/pcm` raw s16le 24 kHz, `/stream` MP3), `PAGE` JS player with `MAX_BACKLOG_SEC=4` backlog drop + auto-reconnect + `↻ Restart connection`. |
 | `dedup.py` | overlap word de-duplication. |
 | `run.sh` | wrapper: parent `.venv/bin/python`, `PYTHONPATH=src`, `HF_HOME=../.cache/huggingface`, `LANG=en_US.UTF-8`. |
 | `start.sh` (new) | One-command launcher, works from any cwd: no args → GUI; any CLI flag → CLI (`--cli`/`--gui` force mode); `--setup` creates parent venv + installs Python packages (not model weights); `--install` symlinks `live` + `live-subtitle` into first writable PATH dir (`~/.local/bin`); `--uninstall` removes only symlinks pointing to this script; preflight checks venv/packages/ffmpeg with actionable errors. |
 
 Tests: `tests/test_{vad,dedup,translator,ui,tts,pipeline,web,gui,my_pipeline,new_models,metrics,launcher}.py`
-(239 tests total). `MODELS.md`, `AGENTS.md`, `README.md`, `PROJECT_STATE.md` are docs.
+(260 tests total). `MODELS.md`, `AGENTS.md`, `README.md`, `PROJECT_STATE.md` are docs.
 
 ### Saved settings / runtime state (parent `.cache/`)
 
 - `.cache/custom_models.json` — **current:** `{"source":"my","target":"en","asr":"raj","translator":"myanmar","tts":"nara"}`
 - `.cache/output_settings.json` — **current:** `{"modes":["stream"],"speaker_device":"auto","virtual_device":"2"}`
-- `.cache/ui_settings.json` — **current:** `{"ptt":true}` (Push-to-talk overlay checkbox; saved on every Start/Stop press)
+- `.cache/ui_settings.json` — **current:** `{"ptt":true}` (older shape; next save writes `{"ptt":bool,"write":bool}` — Push-to-talk + Write-to-talk checkboxes; saved on every Start/Stop press; missing `write` → `false`)
 - `.cache/both_models.json` — **current:** `{"en2my":{"asr":"qwen3","translator":"mytranslation","tts":"nara"},"my2en":{"asr":"frecoco","translator":"myanmar","tts":"kokoro"}}`
 - `.cache/both_routing.json` — **current:** `{"mic":"default","speaker":"5","virtual":"2"}` (speaker 5 = MacBook Air Speakers from the smoke test; user picks AirPods in the GUI)
 - `.cache/gui-history.json`, `.cache/huggingface/`, `.cache/models/`, `.cache/bin/`, `live_subtitle/.cache/bin/`.
@@ -264,6 +271,43 @@ Install steps / env overrides: `MODELS.md`.
     `<project>/.cache/ptt_window.json` (`PTT_POSITION_FILE` env, JSON
     `{"x","y"}` Cocoa coords) and restored on the next session (clamped to a
     connected screen; missing/invalid → default top-right).
+14. **Write-to-talk window (separate text-field popup, MY→EN + Customize
+    Models with mic source)**: Options checkbox
+    `⌨️ Write-to-talk window (MY→EN / Customize — စာသားရိုက်ပြီး ပို့)` (`write`,
+    default `False`, persisted in `.cache/ui_settings.json` alongside `ptt`;
+    `on_toggle` input #22). Shown only when **Start is pressed** and the source
+    is the **mic**: MY→EN (fixed / Customize MY→EN / Both's MY→EN leg) and
+    Customize Models with any language pair (EN→MY-style pipeline). Fixed
+    EN→MY and system-audio (BlackHole) sessions never open it. Both PTT and
+    Write can be checked together (`PTT_MODE=both`: two independent windows);
+    each alone gives `mode="ptt"` / `mode="write"`. The Write window is a
+    separate always-on-top `KeyPanel` (`PTTWindow.swift`, 300×92, drag bar +
+    single-line text field + checkbox `ဘာသာပြန်` + status label); Enter sends
+    `say\t<0|1>\t<text>` (IME-safe) and focus stays in the field (Esc / click
+    outside releases); checkbox default **ON** (ON = translate source→target
+    then TTS; OFF = speak typed text as-is with the target TTS voice); status
+    `⏳ …` then `✓ ပို့ပြီး` (ok) / `⚠️ မပို့ရ` (err). Python: `Session`
+    creates `_typed_queue` (`queue.Queue(maxsize=8)`) when write is active,
+    passes it to `run_pipeline`/`run_my_to_en(typed_queue=...)` and gives the
+    overlay `on_text` → `Session._write_submit` → `submit_text` (whitespace
+    collapsed, empty rejected, full queue drops oldest). The typed text
+    bypasses ASR/VAD/gate/overlap de-dup/loop guard; `cli._handle_text` (and
+    `my_pipeline` typed jobs) translate → TTS → subtitle window + stream +
+    history; with TTS off / no audio outputs only subtitles + history. If the
+    overlay helper fails to start, the session falls back to always-listening
+    (no gate, no typed queue).     Position saved to
+    `<project>/.cache/write_window.json` (`WRITE_POSITION_FILE`), checkbox
+    state to `<project>/.cache/write_settings.json` (`WRITE_SETTINGS_FILE`).
+    Text shortcuts ⌘A/⌘C/⌘V/⌘X/⌘Z work in the field: `AppDelegate.installMainMenu()`
+    gives the accessory helper a minimal main menu with an Edit menu
+    (Undo/Redo/Cut/Copy/Paste/Select All → responder chain), and
+    `KeyPanel.performKeyEquivalent(with:)` maps those command keys directly
+    to `selectAll:`/`copy:`/`paste:`/`cut:`/`undo:`/`redo:` on the field
+    editor (needed because the app stays inactive / has no active menu bar
+    while another app is frontmost; without it ⌘A and ⌘V were dropped).
+    When Write is checked **without** PTT, the mic gate stays closed the whole
+    session (no mic capture / ASR) — only typed text is sent; the status is
+    `⌨️ Write — စာသားရိုက်ပြီး ပို့ · …`.
 
 ## 5. Run / test commands
 
@@ -295,7 +339,7 @@ CLI flags: `--source {auto,blackhole,mic,file}`, `--file`, `--device`,
 `--debug`, `--english-only`, `--no-asr`, `--direction {en2my,my2en}`,
 `--virtual-device`, `--gui`.
 
-Tests (clean env; **239 pass** in ~20 s):
+Tests (clean env; **260 pass** in ~20 s):
 
 ```bash
 env -i HOME="$HOME" \
@@ -316,15 +360,81 @@ curl -s --retry 40 --retry-delay 1 --retry-connrefused -o /dev/null -w "gui=%{ht
 # smoke: gradio_client Client("http://127.0.0.1:7860/").predict(api_name="/on_load_custom")
 ```
 
-The server task running in the current agent session is `m0zSfl` (started
-2026-12-20 with the draggable PTT panel; previous tasks: `k64rOB` Customize
-PTT, `p3EzkV` Nara SAR latency fix, `Sbgi3n`, `AaMQyB`, `CmamEY` after the
-`on_direction_change` wiring fix, `zkU8gA` crashed once with exit 139 right
-after loading Howard TTS — could not be reproduced on restart, see gotchas).
+The server task running in the current agent session is `255Le1` (started
+2026-12-21 with the Write-to-talk window; previous tasks: `m0zSfl` draggable
+PTT panel, `k64rOB` Customize PTT, `p3EzkV` Nara SAR latency fix, `Sbgi3n`,
+`AaMQyB`, `CmamEY` after the `on_direction_change` wiring fix, `zkU8gA`
+crashed once with exit 139 right after loading Howard TTS — could not be
+reproduced on restart, see gotchas).
 Background tasks do not survive the session; restart as above if the GUI is
 unreachable.
 
 ## 6. Recent changes (newest first)
+
+- **2026-12-21 — Write-to-talk text shortcuts fix (⌘A / ⌘V / ⌘C / ⌘X)**:
+  user reported ⌘A (select all) and ⌘V (paste) did nothing in the Write-to-talk
+  field. Cause: the helper is an accessory app whose panel is a non-activating
+  `KeyPanel`; with no main menu there is no Edit menu to turn command-key
+  equivalents into `selectAll:`/`paste:` actions for the field editor.
+  `tools/PTTWindow.swift`: `AppDelegate.installMainMenu()` installs a minimal
+  `NSApp.mainMenu` (app menu with Quit; Edit menu with Undo/Redo/Cut/Copy/
+  Paste/Select All, target nil → first responder, standard ⌘ key equivalents),
+  and `KeyPanel.performKeyEquivalent(with:)` maps ⌘A/⌘C/⌘V/⌘X/⌘Z (⇧⌘Z redo)
+  straight to `NSApp.sendAction(...)` when the first responder is the field
+  editor, returning false otherwise so normal typing is untouched. Binary
+  rebuilt (`swiftc -O` → `.cache/bin/PTTWindow`; picked up on the next Start,
+  no GUI restart needed). Verified with synthetic HID events on a real helper
+  window (inactive app, field clicked): before fix typing `abc` + ⌘V + Enter
+  sent `say 1 abc` (paste ignored); after fix `abc` + ⌘V → `abcPASTED-TEXT`,
+  `xyz` + ⌘A + ⌘V → `PASTED-TEXT`, `hello` + ⌘A + typing → replaced,
+  `copy-me` + ⌘A + ⌘C + ⌫ + ⌘V → `copy-me`, `cutme` + ⌘A + ⌘X + ⌘V×2 →
+  `cutmecutme`. No Python change; tests still 260.
+
+- **2026-12-21 — Write-to-talk window (typed-text popup, PTT + Write
+  combinable)**: added the second overlay mode on top of Push-to-talk.
+  `tools/PTTWindow.swift`: `PTT_MODE` env (`ptt` | `write` | `both`) selects
+  which windows open; new `KeyPanel` (NSPanel subclass that can become key
+  without activating the app) write window 300×92 — 20 pt `DragBar`, single-line
+  `NSTextField` (placeholder `စာသားရိုက်ပါ… (Enter = ပို့)`), checkbox
+  `ဘာသာပြန်` (default ON, state saved `{"translate": bool}` to
+  `WRITE_SETTINGS_FILE`), right-aligned status label (`⏳ …` on send,
+  `✓ ပို့ပြီး` on `ok` 1.8 s, `⚠️ မပို့ရ` on `err` 2.2 s); Enter sends
+  `say\t<0|1>\t<text>` only when `!textView.hasMarkedText()` (Burmese/Thai IME
+  safe), focus stays in the field (Esc / clicking outside releases); separate
+  position memory `{"x","y"}` in `WRITE_POSITION_FILE`. `ui.py`: `PTTOverlay`
+  takes `on_text(text, translate) -> bool` + `mode`; parses `say` lines, calls
+  `on_text`, answers `ok`/`err` via `set_state`; passes `PTT_MODE`,
+  `WRITE_POSITION_FILE` (`WRITE_POSITION_PATH` = `.cache/write_window.json`),
+  `WRITE_SETTINGS_FILE` (`WRITE_SETTINGS_PATH` = `.cache/write_settings.json`).
+  `cli.py`: `run(typed_queue=...)` starts a `typed-text` daemon thread +
+  `translator_lock`; new `_handle_text(text, translate, ...)` — no ASR/VAD/gate/
+  de-dup; translate=False emits `target_code: text`, shows window and submits
+  TTS as-is; translate=True emits source, translates, warms Burmese, emits
+  target, shows window + TTS. `my_pipeline.py`: `run_my_to_en(typed_queue=...)`
+  drains `(text, translate)` tuples in a `typed-text` thread → `put_job((
+  text, "", True))` or `put_job(("", text, True))`; `typed=True` jobs skip
+  `collapse_repetitions`. `gui.py`: `load/save_ui_settings` now
+  `{"ptt": bool, "write": bool}`; Options checkbox #22
+  `⌨️ Write-to-talk window (MY→EN / Customize — စာသားရိုက်ပြီး ပို့)`; `start`/
+  `start_both`/`_run`/`_run_my2en` take `write=`; overlay mode `ptt`/`write`/
+  `both`; `_typed_queue` (`queue.Queue(maxsize=8)`), `Session.submit_text`
+  (whitespace collapse, empty rejected, full → drop oldest), `Session._write_submit`
+  (status `⏳` then back to `⌨️ Write — စာသားရိုက်ပြီး ပို့` after 3 s);
+  write-only sessions keep the mic gate closed (no capture/ASR); overlay
+  failure falls back to always-listening (no typed queue). Help/notes/guides
+  updated (PROJECT_STATE, GUI_GUIDE, README.md, README.en.md). Tests 239 →
+  **260** (cli typed translate ON/OFF/repeat + `_handle_text`; my_pipeline
+  typed translate ON/OFF/loop-guard bypass; `PTTOverlay` `say` parsing +
+  ok/err + mode/write env; gui start/start_both flag routing, `_run`/`_run_my2en`
+  write-only + both overlay mode + failure fallback, `submit_text`/
+  `_write_submit`, `on_toggle` write persistence). Live smoke (task `255Le1`):
+  custom + mic + write (no PTT) → status `⌨️ Write — စာသားရိုက်ပြီး ပို့ ·
+  Microphone → English`, helper `PTTWindow` alive with the 300×92 write window
+  (screenshot: drag bar dots, placeholder, checked `ဘာသာပြန်`), Stop clean
+  (process exits); real-model check (`run_my_to_en` + MyanmarTranslator):
+  typed `မင်္ဂလာပါ။` translate ON → `EN: Greetings.`, typed English with
+  translate OFF → emitted as-is, 0.2 s, ASR never called. Saved settings
+  restored. Not committed/pushed.
 
 - **2026-12-20 — Draggable push-to-talk panel**: the PTT popup is no longer
   fixed top-right. `tools/PTTWindow.swift`: panel is now 244×68 with a 20 pt

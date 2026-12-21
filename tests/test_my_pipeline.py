@@ -2260,3 +2260,246 @@ def test_nara_sar_asr_decodes_real_model():
         asr.close()
     assert "ကောင်စီ" in final
     assert "လေ" in final
+
+
+# --- Write-to-talk typed text (typed_queue) --------------------------------
+
+
+def test_run_my_to_en_typed_text_translates_without_asr_or_gate():
+    import queue
+    import time
+
+    emitted = []
+    done = threading.Event()
+
+    def emit(line):
+        emitted.append(line)
+        if "EN: Hello." in line:
+            done.set()
+
+    class FakeSource:
+        def frames(self):
+            deadline = time.time() + 5
+            while time.time() < deadline and not done.is_set():
+                yield b"\x00\x20" * 1600  # speech-like: must never reach the ASR
+                time.sleep(0.01)
+
+    class CountingASR:
+        def __init__(self):
+            self.feeds = 0
+
+        def start(self):
+            return self
+
+        def feed(self, samples):
+            self.feeds += 1
+            return "မင်္ဂလာပါ"
+
+        def finish_utterance(self):
+            return ""
+
+        def finish(self):
+            return ""
+
+    class FakeTranslator:
+        def __init__(self):
+            self.calls = []
+
+        def translate(self, text):
+            self.calls.append(text)
+            return "Hello."
+
+    class FakeWindow:
+        def __init__(self):
+            self.shown = []
+
+        def show(self, english, burmese):
+            self.shown.append((english, burmese))
+
+    asr = CountingASR()
+    translator = FakeTranslator()
+    window = FakeWindow()
+    typed: queue.Queue = queue.Queue()
+    typed.put(("  မင်္ဂလာပါ  ", True))
+    run_my_to_en(
+        FakeSource(),
+        asr,
+        translator,
+        None,
+        None,
+        emit=emit,
+        window=window,
+        gate=threading.Event(),  # never pressed: typed text still goes through
+        typed_queue=typed,
+        pause_sec=0.2,
+        settle_sec=0.2,
+        silence_sec=0.5,
+    )
+    assert asr.feeds == 0
+    assert translator.calls == ["မင်္ဂလာပါ"]
+    assert [line.split("MY: ", 1)[1] for line in emitted if "] MY: " in line] == [
+        "မင်္ဂလာပါ"
+    ]
+    assert [line.split("EN: ", 1)[1] for line in emitted if "] EN: " in line] == [
+        "Hello."
+    ]
+    assert window.shown == [("Hello.", "မင်္ဂလာပါ")]
+
+
+def test_run_my_to_en_typed_text_translate_false_speaks_as_is():
+    import queue
+    import time
+
+    spoken = threading.Event()
+    emitted = []
+
+    def emit(line):
+        emitted.append(line)
+        if "EN: Hello typed" in line:
+            spoken.set()
+
+    class FakeSource:
+        def frames(self):
+            deadline = time.time() + 5
+            while time.time() < deadline and not spoken.is_set():
+                yield b"\x00\x00" * 1600
+                time.sleep(0.01)
+
+    class FailASR:
+        def start(self):
+            return self
+
+        def feed(self, samples):
+            raise AssertionError("ASR must not run for typed text")
+
+        def finish_utterance(self):
+            raise AssertionError("ASR must not run for typed text")
+
+        def finish(self):
+            return ""
+
+    class FailTranslator:
+        def translate(self, text):
+            raise AssertionError("translator must not run when translate is off")
+
+    class FakeTTS:
+        def __init__(self):
+            self.spoken = []
+
+        def synthesize(self, text):
+            self.spoken.append(text)
+            return np.full(1600, 0.25, dtype=np.float32), 24000
+
+    class FakeSink:
+        def __init__(self):
+            self.written = []
+
+        def write(self, pcm, rate):
+            self.written.append((pcm, rate))
+
+        def close(self, drain=True):
+            pass
+
+    class FakeWindow:
+        def __init__(self):
+            self.shown = []
+
+        def show(self, english, burmese):
+            self.shown.append((english, burmese))
+
+    tts = FakeTTS()
+    sink = FakeSink()
+    window = FakeWindow()
+    typed: queue.Queue = queue.Queue()
+    typed.put(("Hello typed", False))
+    run_my_to_en(
+        FakeSource(),
+        FailASR(),
+        FailTranslator(),
+        tts,
+        sink,
+        emit=emit,
+        window=window,
+        gate=threading.Event(),  # closed: ambient audio never reaches the ASR
+        typed_queue=typed,
+        pause_sec=0.2,
+        settle_sec=0.2,
+        silence_sec=0.5,
+    )
+    assert tts.spoken == ["Hello typed"]
+    assert len(sink.written) == 1
+    assert [line.split("EN: ", 1)[1] for line in emitted if "] EN: " in line] == [
+        "Hello typed"
+    ]
+    assert not any("] MY: " in line for line in emitted)
+    assert window.shown == [("Hello typed", "")]
+
+
+def test_run_my_to_en_typed_text_bypasses_repetition_guard():
+    import queue
+    import time
+
+    emitted = []
+    done = threading.Event()
+
+    def emit(line):
+        emitted.append(line)
+        if sum("] EN: " in item for item in emitted) >= 2:
+            done.set()
+
+    class FakeSource:
+        def frames(self):
+            deadline = time.time() + 5
+            while time.time() < deadline and not done.is_set():
+                yield b"\x00\x00" * 1600
+                time.sleep(0.01)
+
+    class CountingASR:
+        def __init__(self):
+            self.feeds = 0
+
+        def start(self):
+            return self
+
+        def feed(self, samples):
+            self.feeds += 1
+            return ""
+
+        def finish_utterance(self):
+            return ""
+
+        def finish(self):
+            return ""
+
+    class FakeTranslator:
+        def __init__(self):
+            self.calls = []
+
+        def translate(self, text):
+            self.calls.append(text)
+            return "Hello hello hello hello."
+
+    asr = CountingASR()
+    translator = FakeTranslator()
+    typed: queue.Queue = queue.Queue()
+    typed.put(("Hi", True))
+    typed.put(("Hi", True))
+    run_my_to_en(
+        FakeSource(),
+        asr,
+        translator,
+        None,
+        None,
+        emit=emit,
+        gate=threading.Event(),  # closed: ambient audio never reaches the ASR
+        typed_queue=typed,
+        pause_sec=0.2,
+        settle_sec=0.2,
+        silence_sec=0.5,
+    )
+    # Typed text is the user's exact words: repeated words are not collapsed
+    # and the same line typed twice is emitted twice.
+    assert asr.feeds == 0
+    assert translator.calls == ["Hi", "Hi"]
+    en_lines = [line.split("EN: ", 1)[1] for line in emitted if "] EN: " in line]
+    assert en_lines == ["Hello hello hello hello.", "Hello hello hello hello."]

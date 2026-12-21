@@ -9,6 +9,10 @@ through your speakers, a virtual microphone, or a LAN browser stream.
 > [GUI_GUIDE.md](GUI_GUIDE.md) · Models & licenses: [MODELS_USAGE.md](MODELS_USAGE.md) ·
 > Model install runbook: [MODELS.md](MODELS.md)
 
+> **Project status:** personal project, shared as-is; support and fixes are
+> best-effort. The GitHub repository is currently **private** — access is by
+> invite; issues and pull requests from collaborators are welcome.
+
 ## Features
 
 - **EN → MY**: system audio (BlackHole) or mic → Qwen3-ASR-0.6B (MLX) →
@@ -28,13 +32,19 @@ through your speakers, a virtual microphone, or a LAN browser stream.
   (hold the top-right button to talk, release to translate immediately;
   opt-in via the Options checkbox, off by default; drag its top bar to move
   it, position remembered).
+- **Write-to-talk window** for MY→EN and Customize Models with a mic source
+  (a separate always-on-top text-field popup: type a line, press Enter to
+  send it without capturing the mic; a `✓ ဘာသာပြန်` checkbox chooses
+  translate-then-speak vs speak-the-typed-text-as-is, default on; can be
+  combined with push-to-talk; drag bar + remembered position; opt-in, off by
+  default).
 - **Observability**: Diagnostics box (stage latencies, drop counters, queue
   depths, input RMS, process RSS) with optional advanced panel.
 - **Runaway guards**: VAD no-voice discard, repetition-loop guard, bounded
   queues, 12 s monologue cap — RAM/CPU stay bounded on silence/noise.
 - **One-command launcher**: `./start.sh` (GUI by default, CLI with flags),
   `--setup`, and `--install` for a short `live` command.
-- **239 tests** (`pytest`) covering VAD, dedup, translator, UI, TTS,
+- **260 tests** (`pytest`) covering VAD, dedup, translator, UI, TTS,
   pipeline, web stream, GUI wiring, MY→EN pipeline, models, metrics, launcher.
 
 ## Requirements

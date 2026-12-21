@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import queue
 import re
 import socket
 import subprocess
@@ -964,7 +965,7 @@ def save_output_settings(
 
 
 def load_ui_settings(path: Path | None = None) -> dict[str, Any]:
-    """UI options that persist across restarts (currently the PTT overlay)."""
+    """UI options that persist across restarts (PTT / Write-to-talk overlays)."""
     target = Path(path) if path is not None else UI_SETTINGS_PATH
     try:
         data = json.loads(target.read_text(encoding="utf-8"))
@@ -972,7 +973,10 @@ def load_ui_settings(path: Path | None = None) -> dict[str, Any]:
             data = {}
     except (OSError, ValueError):
         data = {}
-    return {"ptt": bool(data.get("ptt", False))}
+    return {
+        "ptt": bool(data.get("ptt", False)),
+        "write": bool(data.get("write", False)),
+    }
 
 
 def save_ui_settings(
@@ -980,7 +984,10 @@ def save_ui_settings(
 ) -> dict[str, Any]:
     """Persist UI options (best effort; never raises)."""
     data = dict(settings or {})
-    resolved = {"ptt": bool(data.get("ptt", False))}
+    resolved = {
+        "ptt": bool(data.get("ptt", False)),
+        "write": bool(data.get("write", False)),
+    }
     target = Path(path) if path is not None else UI_SETTINGS_PATH
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -1051,10 +1058,14 @@ class Session:
         self.both_my_out = ""
         self.both_my_src = ""
         self.both_en_out = ""
-        # Push-to-talk: MY→EN only listens while the overlay button is held.
+        # Push-to-talk / Write-to-talk: MY→EN only listens while the overlay
+        # button is held; Write-to-talk sends typed text to the same leg.
         self._ptt_gate = threading.Event()
         self._ptt_overlay: Any | None = None
         self._ptt_enabled = False
+        self._write_enabled = False
+        # Queue the running pipeline reads typed text from (per active leg).
+        self._typed_queue: Any | None = None
 
     def running(self) -> bool:
         return self.thread is not None and self.thread.is_alive()
@@ -1132,6 +1143,52 @@ class Session:
         timer = threading.Timer(3.0, back_to_wait)
         timer.daemon = True
         timer.start()
+
+    def submit_text(self, text: str, translate: bool = True) -> bool:
+        """Queue text typed in the Write-to-talk window (no ASR, no mic gate).
+
+        Returns True when the text was accepted by the running pipeline (the
+        overlay then shows ``✓ ပို့ပြီး``).  ``translate=False`` sends the text
+        as-is (output language) straight to TTS.
+        """
+        cleaned = " ".join(str(text or "").split())
+        if not cleaned:
+            return False
+        typed_queue = self._typed_queue
+        if typed_queue is None:
+            return False
+        try:
+            typed_queue.put_nowait((cleaned, bool(translate)))
+        except queue.Full:
+            # Keep the newest typed line: drop the oldest queued one.
+            try:
+                typed_queue.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                typed_queue.put_nowait((cleaned, bool(translate)))
+            except queue.Full:
+                return False
+        return True
+
+    def _write_submit(
+        self, leg: str | None, label: str, text: str, translate: bool
+    ) -> bool:
+        """Overlay callback for Write-to-talk: queue the text, show status."""
+        ok = self.submit_text(text, translate)
+        if not ok:
+            return False
+        waiting = f"⌨️ Write — စာသားရိုက်ပြီး ပို့ · {label}"
+        self.set_leg_status(leg, f"⏳ ဘာသာပြန်နေတယ် — {label}")
+
+        def back_to_wait() -> None:
+            if self.running():
+                self.set_leg_status(leg, waiting)
+
+        timer = threading.Timer(3.0, back_to_wait)
+        timer.daemon = True
+        timer.start()
+        return True
 
     def add_line(self, line: str) -> None:
         leg = getattr(self._tls, "leg", None) if self._both else None
@@ -1221,6 +1278,7 @@ class Session:
         models: dict[str, Any] | None = None,
         virtual_device: int | None = None,
         ptt: bool = False,
+        write: bool = False,
     ) -> bool:
         if self.running():
             return False
@@ -1237,14 +1295,14 @@ class Session:
             translate = models["translator"] != "off"
             english_only = not translate
         effective = effective_direction(direction, models.get("asr"))
-        # Push-to-talk: MY→EN (fixed, Customize or Both's MY→EN leg) and any
-        # Customize Models run with a mic source (EN→MY-style pipeline too).
-        use_ptt = (
-            bool(ptt)
-            and source_kind == "mic"
-            and (effective == "my2en" or custom)
-        )
+        # Push-to-talk / Write-to-talk: MY→EN (fixed, Customize or Both's
+        # MY→EN leg) and any Customize Models run with a mic source
+        # (EN→MY-style pipeline too).  Both need the microphone.
+        mic_overlay = source_kind == "mic" and (effective == "my2en" or custom)
+        use_ptt = bool(ptt) and mic_overlay
+        use_write = bool(write) and mic_overlay
         self._ptt_enabled = use_ptt
+        self._write_enabled = use_write
         self._ptt_gate.clear()
         if custom:
             source_lang, target_lang = models["source"], models["target"]
@@ -1284,6 +1342,7 @@ class Session:
                 virtual_device,
                 None,  # window_offset (Both mode passes it directly)
                 use_ptt,
+                use_write,
             ),
             daemon=True,
             name="live-subtitle-session",
@@ -1300,17 +1359,20 @@ class Session:
         show_window: bool = True,
         speed: float = 1.25,
         ptt: bool = False,
+        write: bool = False,
     ) -> bool:
         """Run EN→MY and MY→EN at the same time in one Session.
 
         Each leg owns its translator/TTS instances, queues and input device;
         both share only the stop event and the displayed history.  With
-        ``ptt=True`` the MY→EN mic is gated by the hold-to-talk overlay.
+        ``ptt=True`` the MY→EN mic is gated by the hold-to-talk overlay; with
+        ``write=True`` the Write-to-talk window sends typed text to that leg.
         """
         if self.running():
             return False
         self.stop_event.clear()
         self._ptt_enabled = bool(ptt)
+        self._write_enabled = bool(write)
         self._ptt_gate.clear()
         resolved = resolve_both_models(models)
         with self.lock:
@@ -1342,6 +1404,7 @@ class Session:
                 show_window,
                 speed,
                 bool(ptt),
+                bool(write),
             ),
             daemon=True,
             name="live-subtitle-both",
@@ -1358,6 +1421,7 @@ class Session:
         show_window: bool,
         speed: float,
         ptt: bool = False,
+        write: bool = False,
     ) -> None:
         errors: list[str] = []
         system_input = find_system_audio_input()
@@ -1418,6 +1482,7 @@ class Session:
                     virtual_device=virtual_device,
                     window_offset=BOTH_MY2EN_WINDOW_OFFSET,
                     ptt=ptt,
+                    write=write,
                 )
             except Exception as exc:  # defensive: _run_my2en already catches
                 errors.append(f"MY→EN: {exc}")
@@ -1461,6 +1526,7 @@ class Session:
         virtual_device: int | None = None,
         window_offset: tuple[int, int] | None = None,
         ptt: bool = False,
+        write: bool = False,
     ) -> None:
         modes = normalize_audio_modes(audio_modes)
         models = dict(models or {})
@@ -1482,6 +1548,7 @@ class Session:
                 models=models,
                 virtual_device=virtual_device,
                 ptt=ptt,
+                write=write,
             )
             return
         if custom:
@@ -1503,13 +1570,16 @@ class Session:
             target_info = LANGUAGES["my"]
         if tts_choice == "off":
             modes = []
-        # Push-to-talk: only Customize Models with a mic source (the fixed
-        # EN→MY mode stays always-listening).  MY→EN-style custom runs were
-        # forwarded to _run_my2en above, which owns its own overlay.
+        # Push-to-talk / Write-to-talk: only Customize Models with a mic
+        # source (the fixed EN→MY mode stays always-listening).  MY→EN-style
+        # custom runs were forwarded to _run_my2en above, which owns its own
+        # overlay.
         use_ptt = bool(ptt) and source_kind == "mic" and custom
+        use_write = bool(write) and source_kind == "mic" and custom
         translator: Any | None = None
         window: Any | None = None
         overlay: Any | None = None
+        typed_queue: Any | None = None
         tts_worker: Any | None = None
         server: Any | None = None
         hub: StreamHub | None = None
@@ -1663,22 +1733,52 @@ class Session:
             )
             ptt_label = f"{source_label}{arrow}"
             ptt_active = False
-            if use_ptt and not self.stop_event.is_set():
+            write_active = False
+            if (use_ptt or use_write) and not self.stop_event.is_set():
+                overlay_mode = (
+                    "both" if (use_ptt and use_write) else ("ptt" if use_ptt else "write")
+                )
+                if use_write:
+                    typed_queue = queue.Queue(maxsize=8)
+                    self._typed_queue = typed_queue
                 try:
                     overlay = PTTOverlay(
-                        on_press=lambda: self._ptt_press(leg, ptt_label),
-                        on_release=lambda: self._ptt_release(leg, ptt_label),
+                        on_press=(lambda: self._ptt_press(leg, ptt_label))
+                        if use_ptt
+                        else None,
+                        on_release=(lambda: self._ptt_release(leg, ptt_label))
+                        if use_ptt
+                        else None,
+                        on_text=(
+                            lambda text, translate: self._write_submit(
+                                leg, ptt_label, text, translate
+                            )
+                        )
+                        if use_write
+                        else None,
+                        mode=overlay_mode,
                     )
                     overlay.start()
                     self._ptt_overlay = overlay
                     self._ptt_gate.clear()
-                    ptt_active = True
+                    ptt_active = use_ptt
+                    write_active = use_write
                 except PTTOverlayError:
                     overlay = None
                     self._ptt_overlay = None
+                    self._ptt_gate.clear()
+                    ptt_active = False
+                    write_active = False
+                    if typed_queue is not None and self._typed_queue is typed_queue:
+                        self._typed_queue = None
+                    typed_queue = None
             if not self.stop_event.is_set():
                 if ptt_active:
                     self.set_status(f"🎤 PTT — ဖိထားပြီး ပြောပါ · {ptt_label}{suffix}")
+                elif write_active:
+                    self.set_status(
+                        f"⌨️ Write — စာသားရိုက်ပြီး ပို့ · {ptt_label}{suffix}"
+                    )
                 else:
                     self.set_status(f"နားထောင်နေတယ် — {source_label}{suffix}")
             run_pipeline(
@@ -1696,7 +1796,8 @@ class Session:
                 source_code=source_code,
                 target_code=target_code,
                 speak_source=speak_source,
-                gate=self._ptt_gate if ptt_active else None,
+                gate=self._ptt_gate if (ptt_active or write_active) else None,
+                typed_queue=typed_queue,
             )
         except Exception as exc:  # surfaced in the UI status box
             with self.lock:
@@ -1711,6 +1812,8 @@ class Session:
                     pass
                 if self._ptt_overlay is overlay:
                     self._ptt_overlay = None
+            if typed_queue is not None and self._typed_queue is typed_queue:
+                self._typed_queue = None
             if translator is not None:
                 translator.close()
             if window is not None:
@@ -1748,6 +1851,7 @@ class Session:
         virtual_device: int | None = None,
         window_offset: tuple[int, int] | None = None,
         ptt: bool = False,
+        write: bool = False,
     ) -> None:
         """Myanmar speech (mic or system audio) -> ASR (MY) -> translator -> Kokoro -> checked outputs."""
         from .kokoro import KokoroSpeaker
@@ -1781,6 +1885,8 @@ class Session:
         translator: Any | None = None
         tts: Any | None = None
         window: Any | None = None
+        overlay: Any | None = None
+        typed_queue: Any | None = None
         awake: Any | None = None
         hub: StreamHub | None = None
         server: Any | None = None
@@ -1906,24 +2012,51 @@ class Session:
                 f" → {language_label(target_lang)}" if translate and not speak_source else ""
             )
             ptt_label = f"{source_label}{arrow}"
-            overlay: Any | None = None
             ptt_active = False
-            if ptt and source_kind == "mic":
+            write_active = False
+            if (ptt or write) and source_kind == "mic":
+                overlay_mode = "both" if (ptt and write) else ("ptt" if ptt else "write")
+                if write:
+                    typed_queue = queue.Queue(maxsize=8)
+                    self._typed_queue = typed_queue
                 try:
                     overlay = PTTOverlay(
-                        on_press=lambda: self._ptt_press(leg, ptt_label),
-                        on_release=lambda: self._ptt_release(leg, ptt_label),
+                        on_press=(lambda: self._ptt_press(leg, ptt_label))
+                        if ptt
+                        else None,
+                        on_release=(lambda: self._ptt_release(leg, ptt_label))
+                        if ptt
+                        else None,
+                        on_text=(
+                            lambda text, translate: self._write_submit(
+                                leg, ptt_label, text, translate
+                            )
+                        )
+                        if write
+                        else None,
+                        mode=overlay_mode,
                     )
                     overlay.start()
                     self._ptt_overlay = overlay
                     self._ptt_gate.clear()
-                    ptt_active = True
+                    ptt_active = bool(ptt)
+                    write_active = bool(write)
                 except PTTOverlayError:
                     overlay = None
                     self._ptt_overlay = None
+                    self._ptt_gate.clear()
+                    ptt_active = False
+                    write_active = False
+                    if typed_queue is not None and self._typed_queue is typed_queue:
+                        self._typed_queue = None
+                    typed_queue = None
             if not self.stop_event.is_set():
                 if ptt_active:
                     self.set_status(f"🎤 PTT — ဖိထားပြီး ပြောပါ · {ptt_label}{suffix}")
+                elif write_active:
+                    self.set_status(
+                        f"⌨️ Write — စာသားရိုက်ပြီး ပို့ · {ptt_label}{suffix}"
+                    )
                 else:
                     self.set_status(f"နားထောင်နေတယ် — {source_label}{arrow}{suffix}")
 
@@ -1950,7 +2083,8 @@ class Session:
                 source_code=source_code,
                 target_code=target_code,
                 speak_source=speak_source,
-                gate=self._ptt_gate if ptt_active else None,
+                gate=self._ptt_gate if (ptt_active or write_active) else None,
+                typed_queue=typed_queue,
             )
         except Exception as exc:  # surfaced in the UI status box
             with self.lock:
@@ -1958,6 +2092,8 @@ class Session:
             self.set_status(f"error: {exc}")
         finally:
             self._ptt_gate.clear()
+            if typed_queue is not None and self._typed_queue is typed_queue:
+                self._typed_queue = None
             if self._ptt_overlay is not None:
                 try:
                     self._ptt_overlay.close()
@@ -2031,7 +2167,8 @@ MODE_NOTES = {
         "Translator = Input → Output pair ကို လုပ်နိုင်တာ (VoxNexus = ဘာသာစကား ၃၃ မျိုး · MyanmarTranslator = EN ↔ MY သာ · MyTranslation-300M = EN ↔ MY သာ, MPS); "
         "TTS — Howard = မြန်မာအသံ, Kokoro am_liam = English အသံ, Nara Mini v1 shoon = မြန်မာ + English အသံ (local ONNX, CPU) (ဘာသာစကားနဲ့ မကိုက်ရင် သတိပေးချက် ပြမယ်)။ "
         "Translator = Off ရွေးရင် ဘာသာမပြန်ဘဲ စာသားပဲ ပြမယ် (အသံမထုတ်)။\n"
-        "**🎤 Push-to-talk overlay** (Options က checkbox — default ပိတ်) ဖွင့်ထားပြီး Source = **Microphone** ရွေးထားရင် ညာဘက်အပေါ်ထောင့်မှာ hold-to-talk ခလုတ်လေး ပေါ်လာမယ်: ဖိထားစဉ်ပဲ mic ကို နားထောင်ပြီး လွှတ်လိုက်တာနဲ့ ချက်ချင်း ဘာသာပြန်မယ် (အပြင်သံတွေ မဝင်တော့ဘူး) — Customize Models ရဲ့ ဘယ် input/output language နဲ့မဆို ရတယ်။"
+        "**🎤 Push-to-talk overlay** (Options က checkbox — default ပိတ်) ဖွင့်ထားပြီး Source = **Microphone** ရွေးထားရင် ညာဘက်အပေါ်ထောင့်မှာ hold-to-talk ခလုတ်လေး ပေါ်လာမယ်: ဖိထားစဉ်ပဲ mic ကို နားထောင်ပြီး လွှတ်လိုက်တာနဲ့ ချက်ချင်း ဘာသာပြန်မယ် (အပြင်သံတွေ မဝင်တော့ဘူး) — Customize Models ရဲ့ ဘယ် input/output language နဲ့မဆို ရတယ်။ "
+        "**⌨️ Write-to-talk window** (Options က checkbox — default ပိတ်) ဖွင့်ထားရင်လည်း Source = **Microphone** မှာ သီးခြား text field window ပေါ်လာမယ် — စာသားရိုက်ပြီး Enter နှိပ်ရင် ASR မသုံးဘဲ တိုက်ရိုက် ဘာသာပြန် + TTS ပို့မယ်။ Window ထဲက **✓ ဘာသာပြန်** (default ON) ကို OFF လုပ်ရင် ရိုက်တဲ့စာသားကို ဘာသာမပြန်ဘဲ တိုက်ရိုက်ဖတ်မယ်။"
     ),
 }
 
@@ -2050,6 +2187,7 @@ SETUP_GUIDE = """
 5. Chrome (သို့) စက်ထဲက မည်သည့် player မဆို English video/audio ဖွင့်ပြီး **Start** နှိပ်ပါ — မြန်မာစာသားက floating window နဲ့ ဒီ page မှာ ပေါ်လာမယ်။
 6. **Audio output (checkbox — လိုချင်သလောက် ရွေး)** — EN→MY / Customize / MY→EN အားလုံးမှာ **Browser Stream**, **Speakers / Device**, **🎙 Virtual mic (BlackHole)** ကို လိုချင်တာ အားလုံး အမှန်ခြစ်နိုင်တယ် (ဘာမှ မခြစ်ရင် စာသားပဲ၊ အသံမထုတ်)။ Virtual mic ခြစ်ရင် BlackHole device ရွေးလို့ရတယ် (TTS အသံကို OmeTV/OBS/Zoom စတဲ့ app ရဲ့ mic အဖြစ် သုံး)။ System audio source အတွက် input (BlackHole 2ch) နဲ့ output က မတူတဲ့ device ဖြစ်ရမယ် — **BlackHole 16ch** ထပ်တင်ပါ (`brew install --cask blackhole-16ch`)။ ရွေးထားတဲ့ checkbox နဲ့ device တွေကို `.cache/output_settings.json` မှာ သိမ်းထားလို့ page ပြန် reload / app ပြန် restart လုပ်လည်း အတိုင်း ပြန်ပေါ်တယ်။
 7. **🎤 Push-to-talk overlay** (Options checkbox, default ပိတ်; `.cache/ui_settings.json` မှာ သိမ်း) — ဖွင့်ထားရင် session စတဲ့အခါ ညာဘက်အပေါ်ထောင့်မှာ hold-to-talk ခလုတ်လေး ပေါ်လာမယ်။ MY→EN leg နဲ့ **Customize Models (Source = Microphone)** တို့က ခလုတ်ကို ဖိထားစဉ်ပဲ mic နားထောင်ပြီး လွှတ်လိုက်တာနဲ့ ချက်ချင်း အတည်ယူ (translate + TTS) မယ် — အပြင်သံ မဝင်။
+8. **⌨️ Write-to-talk window** (Options checkbox, default ပိတ်; `.cache/ui_settings.json` မှာ သိမ်း) — ဖွင့်ထားရင် session စတဲ့အခါ သီးခြား text-field window တစ်ခု ပေါ်လာမယ်။ စာသားရိုက်ပြီး **Enter** နှိပ်ရင် ASR/mic ကို မထိဘဲ တိုက်ရိုက် ဘာသာပြန် + TTS (virtual mic/speakers/stream) ကို ပို့မယ်။ Window ထဲက **✓ ဘာသာပြန်** checkbox က default ON — OFF ဆိုရင် ရိုက်တဲ့စာသားကို ဘာသာမပြန်ဘဲ target voice နဲ့ တိုက်ရိုက်ဖတ်မယ်။ Enter ပြီးရင် focus က field ထဲမှာပဲ ဆက်ရှိမယ် (Esc / အပြင်နှိပ်မှ လွှတ်)။ Write-to-talk ခြစ်ထားပြီး PTT မခြစ်ထားရင် mic ကို လုံးဝ မဖမ်းဘူး (စာသားပဲ ပို့)။
 """
 
 
@@ -2205,11 +2343,12 @@ def build_ui() -> Any:
         both_my_tts: Any = None,
         both_en_asr: Any = None,
         ptt: bool = False,
+        write: bool = False,
     ) -> tuple[Any, ...]:
         if session.running():
             session.stop()
             return refresh()
-        save_ui_settings({"ptt": bool(ptt)})
+        save_ui_settings({"ptt": bool(ptt), "write": bool(write)})
         if direction == "both":
             # Both mode: EN→MY always plays to the speaker/headphone device,
             # MY→EN always feeds the virtual mic (BlackHole 16ch); the audio
@@ -2245,6 +2384,7 @@ def build_ui() -> Any:
                 show_window=bool(show_window),
                 speed=float(speed),
                 ptt=bool(ptt),
+                write=bool(write),
             )
             return refresh()
         modes = normalize_audio_modes(audio_modes)
@@ -2286,6 +2426,7 @@ def build_ui() -> Any:
                 models=models,
                 virtual_device=virtual_device,
                 ptt=bool(ptt),
+                write=bool(write),
             )
             return refresh()
         if effective_direction(direction, asr_choice) == "my2en":
@@ -2301,6 +2442,7 @@ def build_ui() -> Any:
                 translate=not bool(translate_off),
                 virtual_device=virtual_device,
                 ptt=bool(ptt),
+                write=bool(write),
             )
             return refresh()
         session.start(
@@ -3052,6 +3194,10 @@ def build_ui() -> Any:
                     label="🎤 Push-to-talk overlay (MY→EN / Customize — ဖိထားမှ ဖမ်း)",
                     value=bool(saved_ui["ptt"]),
                 )
+                write_talk = gr.Checkbox(
+                    label="⌨️ Write-to-talk window (MY→EN / Customize — စာသားရိုက်ပြီး ပို့)",
+                    value=bool(saved_ui["write"]),
+                )
                 advanced_diag = gr.Checkbox(
                     label="Advanced diagnostics / အဆင့်မြင့် တိုင်းတာချက် (ဖွင့်မှ ပြမယ်)",
                     value=False,
@@ -3102,6 +3248,7 @@ def build_ui() -> Any:
             both_my_tts,
             both_en_asr,
             ptt_overlay,
+            write_talk,
         ]
         outputs = [
             status_box,

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import argparse
+import queue
+import threading
 import time
 from typing import Any, Callable
 
@@ -144,6 +146,7 @@ def run(
     target_code: str = "MY",
     speak_source: bool = False,
     gate: Any | None = None,
+    typed_queue: Any | None = None,
 ) -> None:
     """Capture -> chunk -> transcribe -> translate -> emit.
 
@@ -151,8 +154,12 @@ def run(
     or a callable.  While closed, mic audio is dropped before VAD/ASR;
     pressing it starts a fresh turn, releasing it finalizes the held speech
     immediately (no silence wait).  Without a gate the source is always on.
+    ``typed_queue`` (optional) receives ``(text, translate)`` tuples from the
+    Write-to-talk window: they bypass ASR/VAD/the gate and go straight to
+    translation + TTS (see :func:`_handle_text`).
     """
     previous = ""
+    translator_lock = threading.Lock() if typed_queue is not None else None
 
     def handle(chunks: list[bytes], prev: str) -> str:
         for chunk in chunks:
@@ -167,8 +174,45 @@ def run(
                 source_code=source_code,
                 target_code=target_code,
                 speak_source=speak_source,
+                translator_lock=translator_lock,
             )
         return prev
+
+    text_stop = threading.Event()
+    text_thread: threading.Thread | None = None
+    if typed_queue is not None:
+
+        def text_worker() -> None:
+            while not text_stop.is_set():
+                if should_stop is not None and should_stop():
+                    return
+                try:
+                    item = typed_queue.get(timeout=0.2)
+                except queue.Empty:
+                    continue
+                if item is None:
+                    return
+                try:
+                    text, translate_typed = item
+                except (TypeError, ValueError):
+                    continue
+                _handle_text(
+                    text,
+                    translate=bool(translate_typed),
+                    emit=emit,
+                    translator=translator,
+                    window=window,
+                    stream_worker=stream_worker,
+                    source_code=source_code,
+                    target_code=target_code,
+                    speak_source=speak_source,
+                    translator_lock=translator_lock,
+                )
+
+        text_thread = threading.Thread(
+            target=text_worker, daemon=True, name="typed-text"
+        )
+        text_thread.start()
 
     gate_open: Callable[[], bool] | None = None
     if gate is not None:
@@ -179,48 +223,52 @@ def run(
     gate_was_open = False
     held = bytearray()
     stopped = False
-    for pcm in source.frames():
-        if should_stop is not None and should_stop():
-            stopped = True
-            break
-        if not pcm:
-            continue
-        if gate_open is not None:
-            is_open = gate_open()
-            if is_open and not gate_was_open:
-                # Pressed: start a clean turn (no stale audio / overlap).
-                gate_was_open = True
-                held.clear()
-                chunker.reset()
-                previous = ""
-            elif not is_open:
-                if gate_was_open:
-                    # Released: confirm what was held right now.
-                    gate_was_open = False
+    try:
+        for pcm in source.frames():
+            if should_stop is not None and should_stop():
+                stopped = True
+                break
+            if not pcm:
+                continue
+            if gate_open is not None:
+                is_open = gate_open()
+                if is_open and not gate_was_open:
+                    # Pressed: start a clean turn (no stale audio / overlap).
+                    gate_was_open = True
+                    held.clear()
+                    chunker.reset()
+                    previous = ""
+                elif not is_open:
+                    if gate_was_open:
+                        # Released: confirm what was held right now.
+                        gate_was_open = False
+                        block = bytes(held)
+                        held.clear()
+                        if block:
+                            previous = handle(chunker.feed(block), previous)
+                            previous = handle(chunker.flush(), previous)
+                        chunker.reset()
+                    # Gate closed: ignore mic audio entirely (ambient noise).
+                    continue
+                if on_level is not None:
+                    on_level(pcm_rms(pcm))
+                held.extend(pcm)
+                if len(held) >= chunker.max_bytes:
                     block = bytes(held)
                     held.clear()
-                    if block:
-                        previous = handle(chunker.feed(block), previous)
-                        previous = handle(chunker.flush(), previous)
-                    chunker.reset()
-                # Gate closed: ignore mic audio entirely (ambient noise).
+                    previous = handle(chunker.feed(block), previous)
                 continue
             if on_level is not None:
                 on_level(pcm_rms(pcm))
-            held.extend(pcm)
-            if len(held) >= chunker.max_bytes:
-                block = bytes(held)
-                held.clear()
-                previous = handle(chunker.feed(block), previous)
-            continue
-        if on_level is not None:
-            on_level(pcm_rms(pcm))
-        previous = handle(chunker.feed(pcm), previous)
-    if stopped:
-        return
-    if gate_open is not None and gate_was_open and held:
-        previous = handle(chunker.feed(bytes(held)), previous)
-    previous = handle(chunker.flush(), previous)
+            previous = handle(chunker.feed(pcm), previous)
+        if not stopped:
+            if gate_open is not None and gate_was_open and held:
+                previous = handle(chunker.feed(bytes(held)), previous)
+            previous = handle(chunker.flush(), previous)
+    finally:
+        text_stop.set()
+        if text_thread is not None:
+            text_thread.join(timeout=2.0)
 
 
 def _handle_chunk(
@@ -234,6 +282,7 @@ def _handle_chunk(
     source_code: str = "EN",
     target_code: str = "MY",
     speak_source: bool = False,
+    translator_lock: Any | None = None,
 ) -> str:
     started = time.perf_counter()
     text = dedup_text(previous, transcriber.transcribe(chunk))
@@ -249,7 +298,11 @@ def _handle_chunk(
     if translator is not None:
         try:
             started = time.perf_counter()
-            translated = translator.translate(text)
+            if translator_lock is not None:
+                with translator_lock:
+                    translated = translator.translate(text)
+            else:
+                translated = translator.translate(text)
             metrics.record_stage("translate", time.perf_counter() - started)
             if translated:
                 if str(target_code).upper() == "MY":
@@ -266,6 +319,71 @@ def _handle_chunk(
     if stream_worker is not None and translated:
         stream_worker.submit(translated, text if translator is not None else "")
     return f"{previous} {text}".strip()
+
+
+def _handle_text(
+    text: str,
+    translate: bool,
+    emit: Callable[[str], None],
+    translator: Any | None = None,
+    window: Any | None = None,
+    stream_worker: Any | None = None,
+    source_code: str = "EN",
+    target_code: str = "MY",
+    speak_source: bool = False,
+    translator_lock: Any | None = None,
+) -> None:
+    """Send text typed in the Write-to-talk window through the pipeline.
+
+    There is no ASR, no overlap de-dup and no repetition guard: the text is
+    exactly what the user typed.  With ``translate=False`` it is treated as
+    already being in the output language and goes straight to TTS.
+    """
+    text = " ".join(str(text or "").split())
+    if not text:
+        return
+    if stream_worker is not None:
+        stream_worker.warm()
+    stamp = time.strftime("%H:%M:%S")
+    if not translate:
+        # Typed in the output language: speak it as-is (no translator).
+        emit(f"[{stamp}] {target_code}: {text}")
+        if window is not None:
+            try:
+                window.show("", text)
+            except Exception:
+                pass
+        if stream_worker is not None:
+            stream_worker.submit(text, "")
+        return
+    emit(f"[{stamp}] {source_code}: {text}")
+    translated = ""
+    if translator is not None:
+        try:
+            started = time.perf_counter()
+            if translator_lock is not None:
+                with translator_lock:
+                    translated = translator.translate(text)
+            else:
+                translated = translator.translate(text)
+            metrics.record_stage("translate", time.perf_counter() - started)
+            if translated:
+                if str(target_code).upper() == "MY":
+                    translated = warm_burmese(translated)
+                emit(f"[{stamp}] {target_code}: {translated}")
+        except Exception as exc:
+            metrics.count_error("translate")
+            emit(f"[{stamp}] translation error: {exc}")
+    elif speak_source:
+        # Same-language run: no translator, TTS speaks the typed text itself.
+        translated = text
+    if window is not None:
+        try:
+            window.show(text, translated)
+        except Exception:
+            pass
+    if stream_worker is not None and translated:
+        stream_worker.submit(translated, text if translator is not None else "")
 
 
 def _main_my2en(args: argparse.Namespace) -> int:

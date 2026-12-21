@@ -148,3 +148,96 @@ def test_ptt_overlay_passes_position_file_env(tmp_path, monkeypatch):
         time.sleep(0.05)
     overlay.close()
     assert log.read_text(encoding="utf-8").strip() == str(tmp_path / "ptt_window.json")
+
+
+def test_ptt_overlay_handle_line_say_calls_on_text_and_replies():
+    import io
+
+    class FakeProc:
+        def __init__(self):
+            self.stdin = io.StringIO()
+
+        def poll(self):
+            return None
+
+    calls = []
+
+    def on_text(text, translate):
+        calls.append((text, translate))
+        return True
+
+    overlay = ui.PTTOverlay(on_text=on_text)
+    proc = FakeProc()
+    overlay._process = proc
+    overlay._handle_line("say\t1\tHello world\n")
+    assert calls == [("Hello world", True)]
+    assert proc.stdin.getvalue() == "ok\n"
+    # translate flag "0": speak the typed text as-is.
+    overlay._handle_line("say\t0\t  မင်္ဂလာပါ \n")
+    assert calls[-1] == ("မင်္ဂလာပါ", False)
+    assert proc.stdin.getvalue() == "ok\nok\n"
+    # Empty text never reaches the callback and reports an error.
+    overlay._handle_line("say\t1\t   \n")
+    # Malformed say line is ignored entirely (no reply).
+    overlay._handle_line("say\t1\n")
+    assert len(calls) == 2
+    assert proc.stdin.getvalue() == "ok\nok\nerr\n"
+    overlay._process = None
+
+    # Callback returning False or raising reports "err" (no crash).
+    failing = ui.PTTOverlay(on_text=lambda text, translate: False)
+    proc2 = FakeProc()
+    failing._process = proc2
+    failing._handle_line("say\t1\tHello\n")
+    assert proc2.stdin.getvalue() == "err\n"
+    failing._process = None
+
+    broken = ui.PTTOverlay(on_text=lambda text, translate: 1 / 0)
+    proc3 = FakeProc()
+    broken._process = proc3
+    broken._handle_line("say\t1\tHello\n")
+    assert proc3.stdin.getvalue() == "err\n"
+    broken._process = None
+
+    # No on_text callback: still answers so the window is not left waiting.
+    silent = ui.PTTOverlay()
+    proc4 = FakeProc()
+    silent._process = proc4
+    silent._handle_line("say\t1\tHello\n")
+    assert proc4.stdin.getvalue() == "err\n"
+    silent._process = None
+    assert ui.PTTOverlay(mode="nonsense").mode == "ptt"
+    assert ui.PTTOverlay(mode="both").mode == "both"
+    assert ui.PTTOverlay(mode="write").mode == "write"
+
+
+def test_ptt_overlay_passes_mode_and_write_env(tmp_path, monkeypatch):
+    import time
+
+    log = tmp_path / "env.txt"
+    script = tmp_path / "fake_ptt.sh"
+    script.write_text(
+        "#!/bin/sh\n"
+        'printf "%s\\n" "$PTT_MODE" "$PTT_POSITION_FILE" "$WRITE_POSITION_FILE" '
+        '"$WRITE_SETTINGS_FILE" > "' + str(log) + '"\n'
+        "cat > /dev/null\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    monkeypatch.setattr(ui, "PTT_SWIFT_SOURCE", script)
+    monkeypatch.setattr(ui, "PTT_BINARY", script)
+    monkeypatch.setattr(ui, "PTT_POSITION_PATH", tmp_path / "ptt_window.json")
+    monkeypatch.setattr(ui, "WRITE_POSITION_PATH", tmp_path / "write_window.json")
+    monkeypatch.setattr(ui, "WRITE_SETTINGS_PATH", tmp_path / "write_settings.json")
+    overlay = ui.PTTOverlay(mode="both")
+    overlay.start()
+    deadline = time.time() + 5
+    while time.time() < deadline and not log.exists():
+        time.sleep(0.05)
+    overlay.close()
+    assert log.read_text(encoding="utf-8").splitlines() == [
+        "both",
+        str(tmp_path / "ptt_window.json"),
+        str(tmp_path / "write_window.json"),
+        str(tmp_path / "write_settings.json"),
+    ]

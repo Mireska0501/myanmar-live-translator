@@ -1,9 +1,8 @@
 import AppKit
 import Foundation
 
-/// Top bar of the push-to-talk panel (like a window title bar): press and
-/// drag here to move the panel anywhere on screen without starting a
-/// recording.
+/// Top bar of an overlay panel (like a window title bar): press and drag here
+/// to move the panel anywhere on screen without starting a recording.
 final class DragBar: NSView {
     override func resetCursorRects() {
         addCursorRect(bounds, cursor: .openHand)
@@ -34,7 +33,7 @@ final class DragBar: NSView {
 }
 
 /// Push-to-talk button: prints "down" when pressed and "up" when released so
-/// the Python side can gate the microphone (MY->EN leg) for that exact span.
+/// the Python side can gate the microphone for that exact span.
 final class PTTButton: NSButton {
     var onDown: (() -> Void)?
     var onUp: (() -> Void)?
@@ -46,76 +45,258 @@ final class PTTButton: NSButton {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+/// Panel that may become the key window (so its text field receives typing)
+/// without activating the app — Chrome/OmeTV stays the active app.
+final class KeyPanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+
+    /// Handle the standard text-editing shortcuts (⌘A / ⌘C / ⌘V / ⌘X / ⌘Z)
+    /// directly: this accessory helper has no active menu bar, so without
+    /// this the field editor never receives them while the app stays
+    /// inactive.  Returns false for everything else (normal typing etc.).
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard event.type == .keyDown,
+              let chars = event.charactersIgnoringModifiers?.lowercased()
+        else { return super.performKeyEquivalent(with: event) }
+        let mods = event.modifierFlags.intersection([.command, .shift, .option, .control])
+        let isCommand = mods == [.command] || mods == [.command, .shift]
+        guard isCommand, firstResponder is NSTextView else {
+            return super.performKeyEquivalent(with: event)
+        }
+        let selector: Selector?
+        switch chars {
+        case "a":
+            selector = #selector(NSResponder.selectAll(_:))
+        case "c":
+            selector = #selector(NSText.copy(_:))
+        case "v":
+            selector = #selector(NSText.paste(_:))
+        case "x":
+            selector = #selector(NSText.cut(_:))
+        case "z":
+            selector = mods == [.command, .shift]
+                ? Selector(("redo:"))
+                : Selector(("undo:"))
+        default:
+            selector = nil
+        }
+        if let selector, NSApp.sendAction(selector, to: nil, from: self) {
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate {
     private enum PTTState { case idle, recording, busy }
 
-    private var window: NSPanel!
-    private var container: NSVisualEffectView!
-    private var dragBar: DragBar!
-    private var button: PTTButton!
+    private var pttWindow: NSPanel?
+    private var pttButton: PTTButton?
     private var busyResetWork: DispatchWorkItem?
-    private var saveWork: DispatchWorkItem?
 
-    private let width: CGFloat = 244
-    private let height: CGFloat = 68
+    private var writeWindow: KeyPanel?
+    private var writeField: NSTextField?
+    private var writeToggle: NSButton?
+    private var writeStatus: NSTextField?
+    private var writeStatusWork: DispatchWorkItem?
+
+    private var saveWork: [String: DispatchWorkItem] = [:]
+
+    private let pttWidth: CGFloat = 244
+    private let pttHeight: CGFloat = 68
     private let dragBarHeight: CGFloat = 20
+    private let writeWidth: CGFloat = 300
+    private let writeHeight: CGFloat = 92
+    private let margin: CGFloat = 16
+
+    /// PTT_MODE: "ptt" (default), "write" or "both".
+    private var mode: String {
+        (ProcessInfo.processInfo.environment["PTT_MODE"] ?? "ptt").lowercased()
+    }
+    private var wantsPTT: Bool { mode == "ptt" || mode == "both" }
+    private var wantsWrite: Bool { mode == "write" || mode == "both" }
+    private var fontName: String {
+        ProcessInfo.processInfo.environment["SUBTITLE_FONT"] ?? "Myanmar Sans Pro"
+    }
+    private var pttPositionPath: String? {
+        let path = ProcessInfo.processInfo.environment["PTT_POSITION_FILE"] ?? ""
+        return path.isEmpty ? nil : path
+    }
+    private var writePositionPath: String? {
+        let path = ProcessInfo.processInfo.environment["WRITE_POSITION_FILE"] ?? ""
+        return path.isEmpty ? nil : path
+    }
+    private var writeSettingsPath: String? {
+        let path = ProcessInfo.processInfo.environment["WRITE_SETTINGS_FILE"] ?? ""
+        return path.isEmpty ? nil : path
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Small overlay; default is the top-right corner of the main screen,
-        // or the last position the user dragged it to.
-        let screen = NSScreen.main?.visibleFrame
+        installMainMenu()
+        if wantsPTT {
+            let panel = makePTTWindow()
+            pttWindow = panel
+            panel.orderFrontRegardless()
+        }
+        if wantsWrite {
+            let panel = makeWriteWindow()
+            writeWindow = panel
+            panel.orderFrontRegardless()
+        }
+
+        // State lines from Python ("idle" / "busy" / "ok" / "err" / "quit");
+        // EOF closes the overlay (the session ended or the GUI closed the pipe).
+        DispatchQueue.global(qos: .userInitiated).async {
+            while let line = readLine(strippingNewline: true) {
+                let cmd = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                DispatchQueue.main.async {
+                    switch cmd {
+                    case "idle":
+                        self.setState(.idle)
+                    case "busy":
+                        self.setState(.busy)
+                    case "ok":
+                        self.showWriteStatus("✓ ပို့ပြီး", color: .systemGreen, clearAfter: 1.8)
+                    case "err":
+                        self.showWriteStatus("⚠️ မပို့ရ", color: .systemOrange, clearAfter: 2.2)
+                    case "quit":
+                        NSApp.terminate(nil)
+                    default:
+                        break
+                    }
+                }
+            }
+            DispatchQueue.main.async {
+                NSApp.terminate(nil)
+            }
+        }
+    }
+
+    // MARK: - Window construction
+
+    /// Minimal menu bar with an Edit menu so the standard text shortcuts
+    /// (⌘A/⌘C/⌘V/⌘X/⌘Z) are dispatched to the Write-to-talk field's editor
+    /// (the helper runs as an accessory app without an active menu bar).
+    private func installMainMenu() {
+        let mainMenu = NSMenu()
+        let appItem = NSMenuItem()
+        mainMenu.addItem(appItem)
+        let appMenu = NSMenu()
+        appMenu.addItem(
+            withTitle: "Quit",
+            action: #selector(NSApplication.terminate(_:)),
+            keyEquivalent: "q"
+        )
+        appItem.submenu = appMenu
+
+        let editItem = NSMenuItem()
+        mainMenu.addItem(editItem)
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(
+            withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z"
+        )
+        let redo = editMenu.addItem(
+            withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z"
+        )
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        editMenu.addItem(.separator())
+        editMenu.addItem(
+            withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"
+        )
+        editMenu.addItem(
+            withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"
+        )
+        editMenu.addItem(
+            withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"
+        )
+        editMenu.addItem(
+            withTitle: "Select All",
+            action: #selector(NSText.selectAll(_:)),
+            keyEquivalent: "a"
+        )
+        editItem.submenu = editMenu
+        NSApp.mainMenu = mainMenu
+    }
+
+    private func screenVisibleFrame() -> NSRect {
+        NSScreen.main?.visibleFrame
             ?? NSScreen.screens.first?.visibleFrame
             ?? NSRect(x: 0, y: 0, width: 1280, height: 800)
-        let margin: CGFloat = 16
-        let size = NSSize(width: width, height: height)
-        let defaultOrigin = NSPoint(
-            x: screen.maxX - width - margin,
-            y: screen.maxY - height - margin
-        )
-        let frame = NSRect(
-            origin: savedOrigin(size: size) ?? defaultOrigin,
-            size: size
-        )
+    }
 
-        window = NSPanel(
+    private func defaultPTTOrigin(size: NSSize) -> NSPoint {
+        let screen = screenVisibleFrame()
+        return NSPoint(
+            x: screen.maxX - size.width - margin,
+            y: screen.maxY - size.height - margin
+        )
+    }
+
+    private func defaultWriteOrigin(size: NSSize) -> NSPoint {
+        let screen = screenVisibleFrame()
+        // Below the default PTT position when both windows are shown.
+        let below: CGFloat = wantsPTT ? (pttHeight + 10) : 0
+        return NSPoint(
+            x: screen.maxX - size.width - margin,
+            y: screen.maxY - size.height - margin - below
+        )
+    }
+
+    private func makePanel(frame: NSRect) -> NSPanel {
+        let panel = NSPanel(
             contentRect: frame,
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: false
         )
-        window.level = .floating
-        window.isOpaque = false
-        window.backgroundColor = .clear
-        window.hasShadow = true
-        window.ignoresMouseEvents = false
-        window.isMovable = true
-        window.isMovableByWindowBackground = true
-        window.hidesOnDeactivate = false
-        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        window.delegate = self
+        panel.level = .floating
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.ignoresMouseEvents = false
+        panel.isMovable = true
+        panel.isMovableByWindowBackground = true
+        panel.hidesOnDeactivate = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel.delegate = self
+        return panel
+    }
 
-        container = NSVisualEffectView(frame: NSRect(origin: .zero, size: frame.size))
+    private func makeContainer(size: NSSize, radius: CGFloat) -> NSVisualEffectView {
+        let container = NSVisualEffectView(frame: NSRect(origin: .zero, size: size))
         container.material = .hudWindow
         container.state = .active
         container.blendingMode = .behindWindow
         container.wantsLayer = true
-        container.layer?.cornerRadius = 16
+        container.layer?.cornerRadius = radius
         container.layer?.masksToBounds = true
+        return container
+    }
+
+    private func makePTTWindow() -> NSPanel {
+        let size = NSSize(width: pttWidth, height: pttHeight)
+        let frame = NSRect(
+            origin: savedOrigin(path: pttPositionPath, size: size)
+                ?? defaultPTTOrigin(size: size),
+            size: size
+        )
+        let panel = makePanel(frame: frame)
+        let container = makeContainer(size: size, radius: 16)
 
         // Top bar: press & drag here to move the window (does not record).
-        dragBar = DragBar(
+        let dragBar = DragBar(
             frame: NSRect(
                 x: 0,
-                y: height - dragBarHeight,
-                width: width,
+                y: pttHeight - dragBarHeight,
+                width: pttWidth,
                 height: dragBarHeight
             )
         )
         dragBar.toolTip = "ဆွဲရွှေ့ရန် — drag to move"
         container.addSubview(dragBar)
 
-        button = PTTButton(
-            frame: NSRect(x: 8, y: 8, width: width - 16, height: height - dragBarHeight - 8)
+        let button = PTTButton(
+            frame: NSRect(x: 8, y: 8, width: pttWidth - 16, height: pttHeight - dragBarHeight - 8)
         )
         button.isBordered = false
         button.wantsLayer = true
@@ -126,37 +307,126 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         button.onDown = { [weak self] in self?.pressed() }
         button.onUp = { [weak self] in self?.released() }
         container.addSubview(button)
-        window.contentView = container
+        panel.contentView = container
 
+        pttButton = button
         setState(.idle)
-        window.orderFrontRegardless()
-
-        // State lines from Python ("idle" / "busy" / "quit"); EOF closes the
-        // overlay (the session ended or the GUI closed the pipe).
-        DispatchQueue.global(qos: .userInitiated).async {
-            while let line = readLine(strippingNewline: true) {
-                let cmd = line.trimmingCharacters(in: .whitespacesAndNewlines)
-                DispatchQueue.main.async {
-                    if cmd == "idle" {
-                        self.setState(.idle)
-                    } else if cmd == "busy" {
-                        self.setState(.busy)
-                    } else if cmd == "quit" {
-                        NSApp.terminate(nil)
-                    }
-                }
-            }
-            DispatchQueue.main.async {
-                NSApp.terminate(nil)
-            }
-        }
+        return panel
     }
 
-    // MARK: - Position persistence (PTT_POSITION_FILE env, JSON {"x","y"})
+    private func savedTranslate() -> Bool {
+        guard let path = writeSettingsPath,
+              let data = FileManager.default.contents(atPath: path),
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let value = object["translate"] as? Bool
+        else { return true }
+        return value
+    }
 
-    private func savedOrigin(size: NSSize) -> NSPoint? {
-        guard let path = ProcessInfo.processInfo.environment["PTT_POSITION_FILE"],
-              !path.isEmpty,
+    private func saveTranslate(_ translate: Bool) {
+        guard let path = writeSettingsPath else { return }
+        let payload: [String: Bool] = ["translate": translate]
+        guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        let url = URL(fileURLWithPath: path)
+        try? FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try? data.write(to: url, options: .atomic)
+    }
+
+    private func makeWriteWindow() -> KeyPanel {
+        let size = NSSize(width: writeWidth, height: writeHeight)
+        let frame = NSRect(
+            origin: savedOrigin(path: writePositionPath, size: size)
+                ?? defaultWriteOrigin(size: size),
+            size: size
+        )
+        let panel = KeyPanel(
+            contentRect: frame,
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        panel.level = .floating
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.ignoresMouseEvents = false
+        panel.isMovable = true
+        panel.isMovableByWindowBackground = true
+        panel.hidesOnDeactivate = false
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
+        panel.appearance = NSAppearance(named: .darkAqua)
+        panel.delegate = self
+
+        let container = makeContainer(size: size, radius: 14)
+
+        // Top bar: press & drag here to move the window (does not focus the field).
+        let dragBar = DragBar(
+            frame: NSRect(
+                x: 0,
+                y: writeHeight - dragBarHeight,
+                width: writeWidth,
+                height: dragBarHeight
+            )
+        )
+        dragBar.toolTip = "ဆွဲရွှေ့ရန် — drag to move"
+        container.addSubview(dragBar)
+
+        let field = NSTextField(
+            frame: NSRect(
+                x: 8,
+                y: writeHeight - dragBarHeight - 6 - 26,
+                width: writeWidth - 16,
+                height: 26
+            )
+        )
+        field.placeholderString = "စာသားရိုက်ပါ… (Enter = ပို့)"
+        field.font = NSFont(name: fontName, size: 14) ?? NSFont.systemFont(ofSize: 14)
+        field.isEditable = true
+        field.isSelectable = true
+        field.isBezeled = true
+        field.bezelStyle = .roundedBezel
+        field.focusRingType = .none
+        field.usesSingleLineMode = true
+        field.cell?.wraps = false
+        field.cell?.isScrollable = true
+        field.delegate = self
+        field.toolTip = "Enter = ပို့ · Esc = focus လွှတ်"
+        container.addSubview(field)
+
+        let toggle = NSButton(
+            checkboxWithTitle: "ဘာသာပြန်",
+            target: self,
+            action: #selector(toggleChanged(_:))
+        )
+        toggle.frame = NSRect(x: 8, y: 10, width: 150, height: 22)
+        toggle.font = NSFont(name: fontName, size: 13) ?? NSFont.systemFont(ofSize: 13)
+        toggle.state = savedTranslate() ? .on : .off
+        toggle.toolTip = "ON = ဘာသာပြန်ပြီးဖတ် · OFF = ရိုက်တာကို တိုက်ရိုက်ဖတ်"
+        container.addSubview(toggle)
+
+        let status = NSTextField(labelWithString: "")
+        status.frame = NSRect(x: writeWidth - 8 - 140, y: 10, width: 140, height: 22)
+        status.alignment = .right
+        status.font = NSFont(name: fontName, size: 12)
+            ?? NSFont.systemFont(ofSize: 12, weight: .medium)
+        status.textColor = .white
+        status.lineBreakMode = .byTruncatingHead
+        container.addSubview(status)
+
+        panel.contentView = container
+        writeField = field
+        writeToggle = toggle
+        writeStatus = status
+        return panel
+    }
+
+    // MARK: - Position persistence (JSON {"x","y"}, Cocoa coordinates)
+
+    private func savedOrigin(path: String?, size: NSSize) -> NSPoint? {
+        guard let path, !path.isEmpty,
               let data = FileManager.default.contents(atPath: path),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let x = (object["x"] as? NSNumber)?.doubleValue,
@@ -183,10 +453,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         return nil
     }
 
-    private func saveOrigin() {
-        guard let path = ProcessInfo.processInfo.environment["PTT_POSITION_FILE"],
-              !path.isEmpty
-        else { return }
+    private func saveOrigin(window: NSWindow, path: String?) {
+        guard let path, !path.isEmpty else { return }
         let origin = window.frame.origin
         let payload: [String: Double] = ["x": Double(origin.x), "y": Double(origin.y)]
         guard let data = try? JSONSerialization.data(withJSONObject: payload) else { return }
@@ -199,13 +467,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func windowDidMove(_ notification: Notification) {
-        saveWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in self?.saveOrigin() }
-        saveWork = work
+        guard let moved = notification.object as? NSWindow else { return }
+        let path: String?
+        let key: String
+        if let ptt = pttWindow, moved === ptt {
+            path = pttPositionPath
+            key = "ptt"
+        } else if let write = writeWindow, moved === write {
+            path = writePositionPath
+            key = "write"
+        } else {
+            return
+        }
+        saveWork[key]?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            self?.saveOrigin(window: moved, path: path)
+        }
+        saveWork[key] = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: work)
     }
 
-    // MARK: - Button state
+    // MARK: - Push-to-talk button state
 
     private func pressed() {
         busyResetWork?.cancel()
@@ -224,8 +506,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func setState(_ state: PTTState) {
+        guard let button = pttButton else { return }
         busyResetWork?.cancel()
-        let fontName = ProcessInfo.processInfo.environment["SUBTITLE_FONT"] ?? "Myanmar Sans Pro"
         let font = NSFont(name: fontName, size: 15)
             ?? NSFont.systemFont(ofSize: 15, weight: .semibold)
         let title: String
@@ -252,6 +534,60 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 .paragraphStyle: paragraph,
             ]
         )
+    }
+
+    // MARK: - Write-to-talk window
+
+    @objc private func toggleChanged(_ sender: NSButton) {
+        saveTranslate(sender.state == .on)
+    }
+
+    private func showWriteStatus(_ text: String, color: NSColor, clearAfter: Double) {
+        writeStatusWork?.cancel()
+        writeStatus?.stringValue = text
+        writeStatus?.textColor = color
+        guard clearAfter > 0 else { return }
+        let work = DispatchWorkItem { [weak self] in
+            self?.writeStatus?.stringValue = ""
+        }
+        writeStatusWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + clearAfter, execute: work)
+    }
+
+    private func sendTyped() {
+        guard let field = writeField else { return }
+        let text = field.stringValue
+            .replacingOccurrences(of: "\t", with: " ")
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return }
+        let translate = (writeToggle?.state == .on) ? "1" : "0"
+        print("say\t\(translate)\t\(text)")
+        fflush(stdout)
+        field.stringValue = ""
+        // Fallback in case Python never answers (e.g. the session is stopping).
+        showWriteStatus("⏳ …", color: .white, clearAfter: 3.0)
+    }
+
+    // NSTextFieldDelegate: Enter sends, Esc releases the keyboard focus.
+    func control(
+        _ control: NSControl,
+        textView: NSTextView,
+        doCommandBy commandSelector: Selector
+    ) -> Bool {
+        if commandSelector == #selector(NSResponder.insertNewline(_:)) {
+            // Let the input method finish its composition first (Burmese/Thai IME).
+            if textView.hasMarkedText() { return false }
+            sendTyped()
+            return true
+        }
+        if commandSelector == #selector(NSResponder.cancelOperation(_:)) {
+            writeWindow?.makeFirstResponder(nil)
+            writeWindow?.resignKey()
+            return true
+        }
+        return false
     }
 }
 

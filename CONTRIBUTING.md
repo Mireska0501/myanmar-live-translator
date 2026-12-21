@@ -11,7 +11,7 @@ bug reports, model integrations, platform improvements, docs — are welcome.
 2. Set up the environment: `./start.sh --setup`, then download models as
    described in `MODELS.md`.
 3. Run the test suite before and after your change (see below). It should
-   report **239 passed** (tests that need real model weights skip themselves
+   report **260 passed** (tests that need real model weights skip themselves
    when the weights are missing).
 
 ```bash

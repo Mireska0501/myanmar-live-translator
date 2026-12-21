@@ -454,6 +454,7 @@ def test_session_start_routes_my2en_audio_options(monkeypatch):
         None,
         None,
         False,
+        False,
     )
     # Legacy "both" string normalizes to stream + speakers.
     assert session.start(
@@ -1461,7 +1462,7 @@ def test_on_toggle_saves_output_settings(monkeypatch):
     fn = next(
         f.fn for f in demo.fns.values() if getattr(f.fn, "__name__", "") == "on_toggle"
     )
-    assert len(next(f for f in demo.fns.values() if f.fn is fn).inputs) == 21
+    assert len(next(f for f in demo.fns.values() if f.fn is fn).inputs) == 22
     result = fn(
         "en2my",
         "blackhole",
@@ -2398,19 +2399,22 @@ def test_usage_text_is_hidden_behind_help_toggle(monkeypatch):
 
 def test_ui_settings_roundtrip_and_defaults(tmp_path):
     path = tmp_path / "ui_settings.json"
-    assert gui.load_ui_settings(path=path) == {"ptt": False}
-    saved = gui.save_ui_settings({"ptt": True}, path=path)
-    assert saved == {"ptt": True}
-    assert gui.load_ui_settings(path=path) == {"ptt": True}
+    assert gui.load_ui_settings(path=path) == {"ptt": False, "write": False}
+    saved = gui.save_ui_settings({"ptt": True, "write": True}, path=path)
+    assert saved == {"ptt": True, "write": True}
+    assert gui.load_ui_settings(path=path) == {"ptt": True, "write": True}
+    # Older files with only "ptt" keep working (write defaults to False).
+    path.write_text('{"ptt": true}', encoding="utf-8")
+    assert gui.load_ui_settings(path=path) == {"ptt": True, "write": False}
     path.write_text("{broken", encoding="utf-8")
-    assert gui.load_ui_settings(path=path) == {"ptt": False}
+    assert gui.load_ui_settings(path=path) == {"ptt": False, "write": False}
     path.write_text("[]", encoding="utf-8")
-    assert gui.load_ui_settings(path=path) == {"ptt": False}
+    assert gui.load_ui_settings(path=path) == {"ptt": False, "write": False}
 
 
 def test_build_ui_restores_ptt_checkbox(tmp_path, monkeypatch):
     _patch_devices(monkeypatch)
-    gui.save_ui_settings({"ptt": True})
+    gui.save_ui_settings({"ptt": True, "write": True})
     demo = build_ui()
     boxes = {
         str(c.get("props", {}).get("label", "")): c.get("props", {})
@@ -2419,6 +2423,8 @@ def test_build_ui_restores_ptt_checkbox(tmp_path, monkeypatch):
     }
     ptt = next(p for label, p in boxes.items() if "Push-to-talk overlay" in label)
     assert ptt["value"] is True
+    write = next(p for label, p in boxes.items() if "Write-to-talk window" in label)
+    assert write["value"] is True
 
 
 def test_on_toggle_saves_ptt_and_passes_it_to_both(monkeypatch):
@@ -2440,7 +2446,8 @@ def test_on_toggle_saves_ptt_and_passes_it_to_both(monkeypatch):
         True,
     )
     assert calls[-1]["ptt"] is True
-    assert gui.load_ui_settings() == {"ptt": True}
+    assert calls[-1]["write"] is False
+    assert gui.load_ui_settings() == {"ptt": True, "write": False}
     # Turning it off is saved too, and my2en mode forwards the flag.
     started: list[dict] = []
 
@@ -2456,8 +2463,9 @@ def test_on_toggle_saves_ptt_and_passes_it_to_both(monkeypatch):
         "myanmar", "nara", "frecoco", "myanmar", "kokoro", "qwen3",
         False,
     )
-    assert gui.load_ui_settings() == {"ptt": False}
+    assert gui.load_ui_settings() == {"ptt": False, "write": False}
     assert started[-1]["ptt"] is False
+    assert started[-1]["write"] is False
 
 
 def test_session_start_both_forwards_ptt_to_my2en_leg(monkeypatch):
@@ -2540,9 +2548,18 @@ def test_run_my2en_ptt_starts_overlay_and_passes_gate(monkeypatch):
     overlays: list = []
 
     class FakeOverlay:
-        def __init__(self, on_press=None, on_release=None, font="Myanmar Sans Pro"):
+        def __init__(
+            self,
+            on_press=None,
+            on_release=None,
+            on_text=None,
+            mode="ptt",
+            font="Myanmar Sans Pro",
+        ):
             self.on_press = on_press
             self.on_release = on_release
+            self.on_text = on_text
+            self.mode = mode
             self.started = False
             self.closed = False
             self.states = []
@@ -2586,6 +2603,9 @@ def test_run_my2en_ptt_starts_overlay_and_passes_gate(monkeypatch):
     )
     assert len(overlays) == 1
     assert overlays[0].started and overlays[0].closed
+    assert overlays[0].mode == "ptt"
+    assert overlays[0].on_text is None
+    assert captured["typed_queue"] is None
     assert captured["gate"] is session._ptt_gate
     assert captured["gate_set_on_press"] is True
     assert "ဖမ်းနေတယ်" in captured["status_pressed"]
@@ -2667,8 +2687,11 @@ def test_session_start_custom_mic_ptt_forwards_flag(monkeypatch):
     session.thread.join(timeout=5)
     args, _ = calls[-1]
     assert args[7] == "custom"
-    assert args[-1] is True
+    # Last two positional args are the PTT and Write-to-talk flags.
+    assert args[-2] is True
+    assert args[-1] is False
     assert session._ptt_enabled is True
+    assert session._write_enabled is False
     # Same custom selection without the checkbox: no overlay flag.
     session2 = Session()
     session2.start(
@@ -2685,6 +2708,7 @@ def test_session_start_custom_mic_ptt_forwards_flag(monkeypatch):
         ptt=False,
     )
     session2.thread.join(timeout=5)
+    assert calls[-1][0][-2] is False
     assert calls[-1][0][-1] is False
     assert session2._ptt_enabled is False
     # Custom with system audio (not mic): PTT never applies.
@@ -2703,6 +2727,7 @@ def test_session_start_custom_mic_ptt_forwards_flag(monkeypatch):
         ptt=True,
     )
     session3.thread.join(timeout=5)
+    assert calls[-1][0][-2] is False
     assert calls[-1][0][-1] is False
 
 
@@ -2732,9 +2757,18 @@ def test_run_custom_en2my_ptt_starts_overlay_and_passes_gate(monkeypatch):
     overlays: list = []
 
     class FakeOverlay:
-        def __init__(self, on_press=None, on_release=None, font="Myanmar Sans Pro"):
+        def __init__(
+            self,
+            on_press=None,
+            on_release=None,
+            on_text=None,
+            mode="ptt",
+            font="Myanmar Sans Pro",
+        ):
             self.on_press = on_press
             self.on_release = on_release
+            self.on_text = on_text
+            self.mode = mode
             self.started = False
             self.closed = False
             overlays.append(self)
@@ -2784,6 +2818,9 @@ def test_run_custom_en2my_ptt_starts_overlay_and_passes_gate(monkeypatch):
     )
     assert len(overlays) == 1
     assert overlays[0].started and overlays[0].closed
+    assert overlays[0].mode == "ptt"
+    assert overlays[0].on_text is None
+    assert captured["typed_queue"] is None
     assert captured["gate"] is session._ptt_gate
     assert captured["gate_set_on_press"] is True
     assert "ဖမ်းနေတယ်" in captured["status_pressed"]
@@ -2873,3 +2910,448 @@ def test_direction_change_wiring_matches_handler_outputs(monkeypatch):
     # The handler returns 19 updates (incl. single_boxes_row / both_boxes_row);
     # every one must be wired to a component or Gradio silently drops the tail.
     assert len(block.outputs) == 19
+
+
+# --- Write-to-talk window (typed text popup) -------------------------------
+
+
+def _fake_overlay_class(overlays: list, fail: bool = False):
+    class FakeOverlay:
+        def __init__(
+            self,
+            on_press=None,
+            on_release=None,
+            on_text=None,
+            mode="ptt",
+            font="Myanmar Sans Pro",
+        ):
+            self.on_press = on_press
+            self.on_release = on_release
+            self.on_text = on_text
+            self.mode = mode
+            self.started = False
+            self.closed = False
+            self.states = []
+            overlays.append(self)
+
+        def start(self):
+            if fail:
+                raise gui.PTTOverlayError("helper unavailable")
+            self.started = True
+
+        def set_state(self, state):
+            self.states.append(state)
+
+        def close(self):
+            self.closed = True
+
+    return FakeOverlay
+
+
+def _patch_my2en_session(monkeypatch):
+    import live_subtitle.kokoro as kokoro_mod
+    import live_subtitle.my_asr as my_asr_mod
+    import live_subtitle.my_translator as my_translator_mod
+
+    monkeypatch.setattr(gui, "reload_devices", lambda: [])
+    monkeypatch.setattr(gui, "list_devices", lambda: [{"name": "Mic"}])
+    monkeypatch.setattr(gui, "start_keep_awake", lambda: None)
+    monkeypatch.setattr(gui, "stop_keep_awake", lambda process: None)
+
+    class FakeSource:
+        def __init__(self, device=None):
+            self.device = device
+
+    class FakeASR:
+        def load(self):
+            return self
+
+        def close(self):
+            pass
+
+    class FakeTranslator:
+        def load(self):
+            return self
+
+        def close(self):
+            pass
+
+    class FakeTTS:
+        def load(self):
+            return self
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(gui, "SoundDeviceSource", FakeSource)
+    monkeypatch.setattr(my_asr_mod, "make_my_asr", lambda choice: FakeASR())
+    monkeypatch.setattr(
+        my_translator_mod, "make_my_translator", lambda *a, **k: FakeTranslator()
+    )
+    monkeypatch.setattr(kokoro_mod, "KokoroSpeaker", FakeTTS)
+
+
+def test_session_start_write_flag_routing(monkeypatch):
+    calls: list[tuple[tuple, dict]] = []
+
+    def fake_run(self, *args, **kwargs):
+        calls.append((args, kwargs))
+
+    monkeypatch.setattr(Session, "_run", fake_run)
+    models = {
+        "source": "my",
+        "target": "en",
+        "asr": "frecoco",
+        "translator": "myanmar",
+        "tts": "kokoro",
+    }
+
+    def start(**kwargs):
+        session = Session()
+        assert session.start(
+            kwargs.pop("source_kind", "mic"),
+            kwargs.pop("mic_device", 3),
+            kwargs.pop("audio_modes", []),
+            kwargs.pop("speaker_device", None),
+            kwargs.pop("english_only", False),
+            kwargs.pop("show_window", False),
+            kwargs.pop("speed", 1.25),
+            **kwargs,
+        )
+        session.thread.join(timeout=5)
+        return calls[-1][0], session
+
+    # Customize + mic + Write-to-talk only: write flag on, PTT off.
+    args, session = start(
+        direction="custom", translate=True, models=models, write=True
+    )
+    assert args[-2] is False and args[-1] is True
+    assert session._ptt_enabled is False and session._write_enabled is True
+    # Customize + mic + both overlays.
+    args, session = start(
+        direction="custom", translate=True, models=models, ptt=True, write=True
+    )
+    assert args[-2] is True and args[-1] is True
+    assert session._ptt_enabled is True and session._write_enabled is True
+    # Customize + system audio: neither overlay applies.
+    args, session = start(
+        source_kind="blackhole",
+        mic_device=None,
+        direction="custom",
+        translate=True,
+        models=models,
+        write=True,
+    )
+    assert args[-2] is False and args[-1] is False
+    assert session._write_enabled is False
+    # Fixed EN→MY: Write-to-talk never applies.
+    args, session = start(direction="en2my", translate=False, models={}, write=True)
+    assert args[-2] is False and args[-1] is False
+    assert session._write_enabled is False
+    # Fixed MY→EN + mic: write applies.
+    args, session = start(direction="my2en", translate=True, models={}, write=True)
+    assert args[-2] is False and args[-1] is True
+    assert session._write_enabled is True
+    # Fixed MY→EN + system audio: no overlay.
+    args, session = start(
+        source_kind="blackhole",
+        mic_device=None,
+        direction="my2en",
+        translate=True,
+        models={},
+        write=True,
+    )
+    assert args[-2] is False and args[-1] is False
+    assert session._write_enabled is False
+
+
+def test_session_start_both_forwards_write_to_my2en_leg_only(monkeypatch):
+    monkeypatch.setattr(gui, "find_system_audio_input", lambda: 1)
+    monkeypatch.setattr(gui, "find_virtual_output", lambda exclude=None: 2)
+    monkeypatch.setattr(gui, "local_output_device", lambda: 0)
+    calls: list[tuple[str, tuple, dict]] = []
+
+    def fake_run(self, *args, **kwargs):
+        calls.append(("en2my", args, kwargs))
+
+    def fake_my(self, *args, **kwargs):
+        calls.append(("my2en", args, kwargs))
+
+    monkeypatch.setattr(Session, "_run", fake_run)
+    monkeypatch.setattr(Session, "_run_my2en", fake_my)
+    session = Session()
+    assert session.start_both(
+        speaker_device=0, virtual_device=2, show_window=False, write=True
+    )
+    session.thread.join(timeout=5)
+    by_leg = {leg: (args, kwargs) for leg, args, kwargs in calls}
+    assert by_leg["my2en"][1]["write"] is True
+    assert by_leg["my2en"][1]["ptt"] is False
+    assert "write" not in by_leg["en2my"][1]
+    assert "ptt" not in by_leg["en2my"][1]
+    assert session._write_enabled is True
+    assert session._ptt_enabled is False
+
+
+def test_run_my2en_write_only_starts_overlay_and_passes_typed_queue(monkeypatch):
+    import live_subtitle.my_pipeline as my_pipeline_mod
+
+    _patch_my2en_session(monkeypatch)
+    overlays: list = []
+    monkeypatch.setattr(gui, "PTTOverlay", _fake_overlay_class(overlays))
+    captured: dict = {}
+
+    def fake_pipeline(source, asr, translator, tts, sink, **kwargs):
+        captured.update(kwargs)
+        captured["status"] = session.snapshot()["status"]
+        overlay = overlays[-1]
+        captured["submitted"] = overlay.on_text("  Hello   world ", True)
+        captured["queued"] = session._typed_queue.get_nowait()
+        captured["submitted_off"] = overlay.on_text("မင်္ဂလာပါ", False)
+        captured["queued_off"] = session._typed_queue.get_nowait()
+        captured["status_after_submit"] = session.snapshot()["status"]
+
+    monkeypatch.setattr(my_pipeline_mod, "run_my_to_en", fake_pipeline)
+
+    session = Session()
+    session._run_my2en("mic", 3, [], None, False, 1.25, False, models={}, write=True)
+    assert len(overlays) == 1
+    overlay = overlays[0]
+    assert overlay.started and overlay.closed
+    assert overlay.mode == "write"
+    assert overlay.on_press is None and overlay.on_release is None
+    assert callable(overlay.on_text)
+    assert captured["status"].startswith("⌨️ Write —")
+    # The mic gate is still closed while typing (no ASR capture).
+    assert captured["gate"] is session._ptt_gate
+    assert not session._ptt_gate.is_set()
+    assert captured["typed_queue"] is not None
+    assert captured["submitted"] is True
+    assert captured["queued"] == ("Hello world", True)
+    assert captured["submitted_off"] is True
+    assert captured["queued_off"] == ("မင်္ဂလာပါ", False)
+    assert "⏳" in captured["status_after_submit"]
+    # After the run finishes the queue is detached and text is rejected.
+    assert session._typed_queue is None
+    assert session.submit_text("late") is False
+    assert session._ptt_overlay is None
+
+
+def test_run_my2en_ptt_and_write_uses_both_overlay_mode(monkeypatch):
+    import live_subtitle.my_pipeline as my_pipeline_mod
+
+    _patch_my2en_session(monkeypatch)
+    overlays: list = []
+    monkeypatch.setattr(gui, "PTTOverlay", _fake_overlay_class(overlays))
+    captured: dict = {}
+
+    def fake_pipeline(source, asr, translator, tts, sink, **kwargs):
+        captured.update(kwargs)
+        captured["status"] = session.snapshot()["status"]
+
+    monkeypatch.setattr(my_pipeline_mod, "run_my_to_en", fake_pipeline)
+
+    session = Session()
+    session._run_my2en(
+        "mic", 3, [], None, False, 1.25, False, models={}, ptt=True, write=True
+    )
+    overlay = overlays[0]
+    assert overlay.mode == "both"
+    assert callable(overlay.on_press)
+    assert callable(overlay.on_release)
+    assert callable(overlay.on_text)
+    assert captured["status"].startswith("🎤 PTT —")
+    assert captured["gate"] is session._ptt_gate
+    assert captured["typed_queue"] is not None
+
+
+def test_run_my2en_write_overlay_failure_falls_back_to_always_listening(monkeypatch):
+    import live_subtitle.my_pipeline as my_pipeline_mod
+
+    _patch_my2en_session(monkeypatch)
+    overlays: list = []
+    monkeypatch.setattr(gui, "PTTOverlay", _fake_overlay_class(overlays, fail=True))
+    captured: dict = {}
+
+    def fake_pipeline(source, asr, translator, tts, sink, **kwargs):
+        captured.update(kwargs)
+        captured["status"] = session.snapshot()["status"]
+
+    monkeypatch.setattr(my_pipeline_mod, "run_my_to_en", fake_pipeline)
+
+    session = Session()
+    session._run_my2en("mic", 3, [], None, False, 1.25, False, models={}, write=True)
+    assert captured["gate"] is None
+    assert captured["typed_queue"] is None
+    assert "နားထောင်နေတယ်" in captured["status"]
+    assert session._typed_queue is None
+
+
+def test_run_custom_en2my_write_only_starts_overlay_and_passes_typed_queue(monkeypatch):
+    _patch_en2my_devices(monkeypatch)
+    overlays: list = []
+    monkeypatch.setattr(gui, "PTTOverlay", _fake_overlay_class(overlays))
+    captured: dict = {}
+
+    def fake_pipeline(source, chunker, transcriber, **kwargs):
+        captured.update(kwargs)
+        captured["status"] = session.snapshot()["status"]
+        overlay = overlays[-1]
+        captured["submitted"] = overlay.on_text("Hello there", True)
+        captured["queued"] = session._typed_queue.get_nowait()
+
+    monkeypatch.setattr(gui, "run_pipeline", fake_pipeline)
+
+    models = {
+        "source": "en",
+        "target": "my",
+        "asr": "qwen3",
+        "translator": "off",
+        "tts": "off",
+    }
+    session = Session()
+    session._run(
+        "mic",
+        3,
+        [],
+        None,
+        False,
+        False,
+        1.25,
+        direction="custom",
+        translate=True,
+        models=models,
+        write=True,
+    )
+    assert len(overlays) == 1
+    overlay = overlays[0]
+    assert overlay.started and overlay.closed
+    assert overlay.mode == "write"
+    assert overlay.on_press is None and overlay.on_release is None
+    assert callable(overlay.on_text)
+    assert captured["status"].startswith("⌨️ Write —")
+    assert captured["gate"] is session._ptt_gate
+    assert not session._ptt_gate.is_set()
+    assert captured["typed_queue"] is not None
+    assert captured["submitted"] is True
+    assert captured["queued"] == ("Hello there", True)
+    assert session._typed_queue is None
+
+
+def test_run_custom_en2my_ptt_and_write_uses_both_overlay_mode(monkeypatch):
+    _patch_en2my_devices(monkeypatch)
+    overlays: list = []
+    monkeypatch.setattr(gui, "PTTOverlay", _fake_overlay_class(overlays))
+    captured: dict = {}
+
+    def fake_pipeline(source, chunker, transcriber, **kwargs):
+        captured.update(kwargs)
+        captured["status"] = session.snapshot()["status"]
+        captured["min_bytes"] = chunker.min_bytes
+
+    monkeypatch.setattr(gui, "run_pipeline", fake_pipeline)
+
+    models = {
+        "source": "en",
+        "target": "my",
+        "asr": "qwen3",
+        "translator": "off",
+        "tts": "off",
+    }
+    session = Session()
+    session._run(
+        "mic",
+        3,
+        [],
+        None,
+        False,
+        False,
+        1.25,
+        direction="custom",
+        translate=True,
+        models=models,
+        ptt=True,
+        write=True,
+    )
+    overlay = overlays[0]
+    assert overlay.mode == "both"
+    assert callable(overlay.on_press)
+    assert callable(overlay.on_release)
+    assert callable(overlay.on_text)
+    assert captured["status"].startswith("🎤 PTT —")
+    assert captured["gate"] is session._ptt_gate
+    assert captured["typed_queue"] is not None
+    assert captured["min_bytes"] == int(0.2 * 16_000) * 2
+
+
+def test_submit_text_validates_and_drops_oldest_when_full():
+    import queue as queue_mod
+
+    session = Session()
+    assert session.submit_text("hello") is False  # no active typed queue
+    session._typed_queue = queue_mod.Queue(maxsize=1)
+    assert session.submit_text("   ") is False
+    assert session.submit_text("  Hello \t world ") is True
+    assert session._typed_queue.get_nowait() == ("Hello world", True)
+    session._typed_queue.put_nowait(("old", True))
+    assert session.submit_text("new", False) is True
+    assert session._typed_queue.get_nowait() == ("new", False)
+    assert session._typed_queue.empty()
+
+
+def test_write_submit_sets_status_and_returns_result():
+    import queue as queue_mod
+
+    session = Session()
+    assert session._write_submit("my2en", "Mic", "hi", True) is False
+    session._typed_queue = queue_mod.Queue(maxsize=8)
+    assert session._write_submit("my2en", "Mic", "   ", True) is False
+    assert session._typed_queue.empty()
+    assert session._write_submit("my2en", "Mic", "Hello", False) is True
+    assert session._typed_queue.get_nowait() == ("Hello", False)
+    assert "⏳" in session.snapshot()["status"]
+
+
+def test_on_toggle_saves_write_and_passes_it_to_custom_and_my2en(monkeypatch):
+    _patch_devices(monkeypatch)
+    monkeypatch.setattr(gui, "local_output_device", lambda: 0)
+    started: list[dict] = []
+
+    def fake_start(self, *args, **kwargs):
+        started.append(kwargs)
+        return True
+
+    monkeypatch.setattr(Session, "start", fake_start)
+    by_name, _ = _ui_handlers()
+    by_name["on_toggle"](
+        "custom", "mic", "3", ["stream"], "0", "2",
+        False, True, 1.25,
+        "qwen3", "voxnexus", "howard", "en", "my",
+        "myanmar", "nara", "frecoco", "myanmar", "kokoro", "qwen3",
+        False, True,
+    )
+    assert gui.load_ui_settings() == {"ptt": False, "write": True}
+    assert started[-1]["direction"] == "custom"
+    assert started[-1]["ptt"] is False
+    assert started[-1]["write"] is True
+    # Fixed MY→EN forwards write; fixed EN→MY never gets the overlay flags.
+    by_name["on_toggle"](
+        "my2en", "mic", "3", ["stream"], "0", "2",
+        False, True, 1.25,
+        "frecoco", "myanmar", "kokoro", "en", "my",
+        "myanmar", "nara", "frecoco", "myanmar", "kokoro", "qwen3",
+        True, False,
+    )
+    assert gui.load_ui_settings() == {"ptt": True, "write": False}
+    assert started[-1]["ptt"] is True
+    assert started[-1]["write"] is False
+    started.clear()
+    by_name["on_toggle"](
+        "en2my", "mic", "3", ["stream"], "0", "2",
+        False, True, 1.25,
+        "qwen3", "voxnexus", "howard", "en", "my",
+        "myanmar", "nara", "frecoco", "myanmar", "kokoro", "qwen3",
+        False, True,
+    )
+    assert "write" not in started[-1]
+    assert "ptt" not in started[-1]
