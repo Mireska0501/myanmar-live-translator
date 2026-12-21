@@ -1,4 +1,4 @@
-# Contributing to live_subtitle
+# Contributing to Myanmar Live Translator
 
 Thanks for your interest! This project is a local real-time English ⇄
 Burmese speech translation app for macOS (Apple Silicon). Contributions —
@@ -15,7 +15,7 @@ bug reports, model integrations, platform improvements, docs — are welcome.
    when the weights are missing).
 
 ```bash
-cd live_subtitle
+cd myanmar-live-translator
 env -i HOME="$HOME" \
   PATH="$PWD/../.venv/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
   LANG=en_US.UTF-8 PYTHONPATH="$PWD/src" \
@@ -36,7 +36,7 @@ rm -rf .pytest_tmp_check
 - **Keep model weights out of git.** `.cache/`, `third_party/`, `.venv/` are
   ignored; never commit tokens or keys.
 - **Adding an ASR / translator / TTS model**:
-  1. Implement a wrapper in `src/live_subtitle/` with the same interface
+  1. Implement a wrapper in `src/myanmar_live_translator/` with the same interface
      (`start()`, `feed()` / `translate()` / `synthesize()`, optional
      `finish_utterance()`, `settle_sec`, `emit_while_speaking`, `close()`).
   2. Register it in the factory (`my_asr.py`, `my_translator.py`, or the GUI

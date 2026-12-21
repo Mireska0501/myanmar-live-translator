@@ -1,6 +1,6 @@
 # MODELS_USAGE.md — AI model များကို ဘယ်နေရာ ဘယ်လိုသုံးထားသလဲ
 
-ဒီဖိုင်က `live_subtitle` project မှာ **သုံးထားတဲ့ AI model တွေအားလုံး**၊
+ဒီဖိုင်က **Myanmar Live Translator** project မှာ **သုံးထားတဲ့ AI model တွေအားလုံး**၊
 **ဘယ် mode / ဘယ် pipeline အဆင့် / ဘယ် code ဖိုင် / ဘယ် device ပေါ်**မှာ
 သုံးထားသလဲ၊ **default ဘယ်ဟာ** ဖြစ်သလဲကို တစ်နေရာတည်းမှာ ပြထားတာပါ။
 Model တစ်ခုချင်းစီရဲ့ Hugging Face link (source) ကို ဇယားထဲမှာ

@@ -27,7 +27,7 @@ from .web import StreamHub, StreamTTSWorker, start_server
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="live-subtitle",
+        prog="myanmar-live-translator",
         description="Capture system audio and show live English to Burmese subtitles.",
     )
     parser.add_argument(

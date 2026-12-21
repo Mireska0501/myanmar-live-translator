@@ -4,10 +4,10 @@ import types
 
 import numpy as np
 
-from live_subtitle.kokoro import KokoroSpeaker
-from live_subtitle.my_asr import RajStreamingASR
-from live_subtitle.my_pipeline import SentenceBuffer, run_my_to_en, split_sentences
-from live_subtitle.my_translator import MyanmarTranslator, normalize_myanmar
+from myanmar_live_translator.kokoro import KokoroSpeaker
+from myanmar_live_translator.my_asr import RajStreamingASR
+from myanmar_live_translator.my_pipeline import SentenceBuffer, run_my_to_en, split_sentences
+from myanmar_live_translator.my_translator import MyanmarTranslator, normalize_myanmar
 
 
 def test_split_sentences_burmese_and_ascii():
@@ -253,7 +253,7 @@ def test_run_my_to_en_translates_progressive_stable_chunks_while_speaking():
 
 
 def test_streaming_segmenter_does_not_emit_mid_sentence_stable_text():
-    from live_subtitle.my_pipeline import StreamingSegmenter
+    from myanmar_live_translator.my_pipeline import StreamingSegmenter
 
     segmenter = StreamingSegmenter()
     # Long stable prefix without a sentence terminator must stay pending.
@@ -265,7 +265,7 @@ def test_streaming_segmenter_does_not_emit_mid_sentence_stable_text():
 
 
 def test_streaming_segmenter_cuts_long_speech_at_clause_final_word():
-    from live_subtitle.my_pipeline import StreamingSegmenter
+    from myanmar_live_translator.my_pipeline import StreamingSegmenter
 
     # Raj streaming emits no "။" while decoding, so long speech must be cut
     # after a clause-final word ("မယ်") rather than at the last space
@@ -284,7 +284,7 @@ def test_streaming_segmenter_cuts_long_speech_at_clause_final_word():
 
 
 def test_streaming_segmenter_falls_back_to_space_without_clause_word():
-    from live_subtitle.my_pipeline import StreamingSegmenter
+    from myanmar_live_translator.my_pipeline import StreamingSegmenter
 
     stable = " ".join(["စကားလုံး"] * 20)  # 20 words, no clause-final word
     assert len(stable) > 80
@@ -950,7 +950,7 @@ def test_my_translator_empty_and_normalize_without_loading():
 
 
 def test_make_my_translator_defaults_to_voxnexus_and_can_fallback(monkeypatch):
-    from live_subtitle.my_translator import VoxNexusMyTranslator, make_my_translator
+    from myanmar_live_translator.my_translator import VoxNexusMyTranslator, make_my_translator
 
     monkeypatch.delenv("MY_TRANSLATOR", raising=False)
     translator = make_my_translator()
@@ -963,7 +963,7 @@ def test_make_my_translator_defaults_to_voxnexus_and_can_fallback(monkeypatch):
 
 
 def test_voxnexus_my_translator_normalizes_input_and_delegates():
-    from live_subtitle.my_translator import VoxNexusMyTranslator
+    from myanmar_live_translator.my_translator import VoxNexusMyTranslator
 
     translator = VoxNexusMyTranslator()
 
@@ -985,7 +985,7 @@ def test_voxnexus_my_translator_normalizes_input_and_delegates():
 
 
 def test_capture_device_preferences_with_two_blackholes(monkeypatch):
-    from live_subtitle import capture
+    from myanmar_live_translator import capture
 
     fake = [
         {"name": "27B2", "max_input_channels": 0, "max_output_channels": 2},
@@ -1002,7 +1002,7 @@ def test_capture_device_preferences_with_two_blackholes(monkeypatch):
 
 
 def test_cli_parser_has_direction_flag():
-    from live_subtitle.cli import build_parser
+    from myanmar_live_translator.cli import build_parser
 
     assert build_parser().parse_args([]).direction == "en2my"
     assert build_parser().parse_args(["--direction", "my2en"]).direction == "my2en"
@@ -1014,8 +1014,8 @@ def test_cli_parser_has_direction_flag():
 
 
 def test_make_my_asr_defaults_to_frecoco_and_can_fallback(monkeypatch):
-    from live_subtitle.freococo_asr import FrecocoASR
-    from live_subtitle.my_asr import RajStreamingASR, make_my_asr
+    from myanmar_live_translator.freococo_asr import FrecocoASR
+    from myanmar_live_translator.my_asr import RajStreamingASR, make_my_asr
 
     monkeypatch.delenv("MY_ASR", raising=False)
     assert isinstance(make_my_asr(), FrecocoASR)
@@ -1024,7 +1024,7 @@ def test_make_my_asr_defaults_to_frecoco_and_can_fallback(monkeypatch):
 
 
 def test_segment_burmese_regroups_syllables(monkeypatch):
-    from live_subtitle import freococo_asr
+    from myanmar_live_translator import freococo_asr
 
     # With pyidaungsu (installed): syllables become normal Burmese words.
     monkeypatch.setattr(freococo_asr, "_segmenter_checked", False)
@@ -1042,7 +1042,7 @@ def test_segment_burmese_regroups_syllables(monkeypatch):
 
 
 def test_word_prefix_keeps_word_boundaries():
-    from live_subtitle.freococo_asr import _word_prefix
+    from myanmar_live_translator.freococo_asr import _word_prefix
 
     assert _word_prefix("မင်္ဂလာ ပါ", "မင်္ဂလာ ပါ") == "မင်္ဂလာ ပါ"
     assert _word_prefix("မင်္ဂလာ ပါ", "မင်္ဂလာ ပါ တယ်") == "မင်္ဂလာ ပါ"
@@ -1052,7 +1052,7 @@ def test_word_prefix_keeps_word_boundaries():
 
 
 def test_frecoco_asr_streams_partial_decodes_and_stable_prefix():
-    from live_subtitle.freococo_asr import FrecocoASR
+    from myanmar_live_translator.freococo_asr import FrecocoASR
 
     calls = []
 
@@ -1086,7 +1086,7 @@ def test_frecoco_asr_streams_partial_decodes_and_stable_prefix():
 
 
 def test_frecoco_asr_finish_utterance_decodes_pending_tail():
-    from live_subtitle.freococo_asr import FrecocoASR
+    from myanmar_live_translator.freococo_asr import FrecocoASR
 
     def decoder(samples):
         return "မင်္ဂ လာ" if samples.size < 12000 else "မင်္ဂ လာ ပါ"
@@ -1158,7 +1158,7 @@ def test_frecoco_asr_decodes_real_model(tmp_path):
     """Real weights (if downloaded) decode example.mp3 to the documented text."""
     import importlib.util
 
-    from live_subtitle.freococo_asr import FrecocoASR, model_path
+    from myanmar_live_translator.freococo_asr import FrecocoASR, model_path
 
     model_dir = model_path()
     if not (model_dir / "model.safetensors").exists():
@@ -1339,7 +1339,7 @@ def test_run_my_to_en_utterance_only_asr_force_finalizes_long_monologue():
 
 
 def test_kokoro_stream_speaker_yields_int16_pcm_bytes():
-    from live_subtitle.kokoro import KokoroStreamSpeaker
+    from myanmar_live_translator.kokoro import KokoroStreamSpeaker
 
     class FakeKokoro:
         def __init__(self):
@@ -1496,7 +1496,7 @@ def test_run_my_to_en_uses_custom_language_codes():
 
 
 def test_handle_chunk_speak_source_and_custom_labels():
-    from live_subtitle import cli
+    from myanmar_live_translator import cli
 
     class FakeTranscriber:
         def transcribe(self, pcm):
@@ -1533,7 +1533,7 @@ def test_handle_chunk_speak_source_and_custom_labels():
 
 
 def test_voxnexus_translator_factory_supports_language_pairs():
-    from live_subtitle.my_translator import VoxNexusMyTranslator, make_my_translator
+    from myanmar_live_translator.my_translator import VoxNexusMyTranslator, make_my_translator
 
     pair = VoxNexusMyTranslator(source="eng_Latn", target="jpn_Jpan")
     assert pair._translator.source == "eng_Latn"
@@ -1548,7 +1548,7 @@ def test_voxnexus_translator_factory_supports_language_pairs():
 
 
 def test_collapse_repetitions_and_loop_detection():
-    from live_subtitle.my_pipeline import collapse_repetitions, is_repetition_loop
+    from myanmar_live_translator.my_pipeline import collapse_repetitions, is_repetition_loop
 
     assert collapse_repetitions("အဲ့ဒီ လေး ကို " * 10) == "အဲ့ဒီ လေး ကို"
     assert collapse_repetitions("That child, " * 8) == "That child,"
@@ -1564,7 +1564,7 @@ def test_collapse_repetitions_and_loop_detection():
 
 def test_run_my_to_en_breaks_asr_repetition_loop():
     """Raj looping while there is voice must not flood translator/TTS forever."""
-    from live_subtitle.my_pipeline import run_my_to_en
+    from myanmar_live_translator.my_pipeline import run_my_to_en
 
     class FakeSource:
         def frames(self):
@@ -1659,7 +1659,7 @@ def test_run_my_to_en_breaks_asr_repetition_loop():
 
 def test_run_my_to_en_caps_streaming_asr_long_monologue():
     """A streaming ASR whose text never settles is finalized at the time cap."""
-    from live_subtitle.my_pipeline import run_my_to_en
+    from myanmar_live_translator.my_pipeline import run_my_to_en
 
     class FakeSource:
         def frames(self):
@@ -1720,7 +1720,7 @@ def test_run_my_to_en_caps_streaming_asr_long_monologue():
 
 def test_run_my_to_en_discards_asr_text_without_voice():
     """ASR text on pure silence (VAD hears no voice) is dropped, not spoken."""
-    from live_subtitle.my_pipeline import run_my_to_en
+    from myanmar_live_translator.my_pipeline import run_my_to_en
 
     class SilentSource:
         def frames(self):
@@ -1793,7 +1793,7 @@ def test_run_my_to_en_discards_asr_text_without_voice():
 
 def test_run_my_to_en_drops_silence_hallucination_after_speech():
     """Speech is accepted; ASR text produced while the VAD hears no voice is not."""
-    from live_subtitle.my_pipeline import run_my_to_en
+    from myanmar_live_translator.my_pipeline import run_my_to_en
 
     class SpeechThenSilence:
         def frames(self):
@@ -2067,7 +2067,7 @@ def test_run_my_to_en_gate_release_without_voice_discards():
 
 
 def test_nara_sar_asr_streams_partial_decodes_and_resets():
-    from live_subtitle.nara_sar_asr import NaraSarASR
+    from myanmar_live_translator.nara_sar_asr import NaraSarASR
 
     calls = []
 
@@ -2118,7 +2118,7 @@ def test_nara_sar_asr_partial_decode_runs_in_background():
     import threading
     import time
 
-    from live_subtitle.nara_sar_asr import NaraSarASR
+    from myanmar_live_translator.nara_sar_asr import NaraSarASR
 
     started = threading.Event()
     release = threading.Event()
@@ -2152,7 +2152,7 @@ def test_nara_sar_asr_partial_decode_runs_in_background():
 
 
 def test_nara_sar_asr_adaptive_interval_stretches_after_slow_decode():
-    from live_subtitle.nara_sar_asr import NaraSarASR
+    from myanmar_live_translator.nara_sar_asr import NaraSarASR
 
     calls = []
 
@@ -2179,7 +2179,7 @@ def test_nara_sar_asr_adaptive_interval_stretches_after_slow_decode():
 
 
 def test_nara_sar_asr_finish_utterance_decodes_pending_tail():
-    from live_subtitle.nara_sar_asr import NaraSarASR
+    from myanmar_live_translator.nara_sar_asr import NaraSarASR
 
     def decoder(samples):
         return "မင်္ဂလာ" if samples.size < 20000 else "မင်္ဂလာ ပါ"
@@ -2197,7 +2197,7 @@ def test_nara_sar_asr_finish_utterance_decodes_pending_tail():
 
 
 def test_nara_sar_helpers_normalize_chunk_and_trim():
-    from live_subtitle.nara_sar_asr import chunk_bounds, normalize, trim_trailing_silence
+    from myanmar_live_translator.nara_sar_asr import chunk_bounds, normalize, trim_trailing_silence
 
     normalized = normalize(np.concatenate([np.ones(8000), -np.ones(8000)]).astype(np.float32))
     assert abs(float(normalized.mean())) < 1e-5
@@ -2218,8 +2218,8 @@ def test_nara_sar_helpers_normalize_chunk_and_trim():
 
 
 def test_make_my_asr_supports_nara_sar(monkeypatch):
-    from live_subtitle.my_asr import make_my_asr
-    from live_subtitle.nara_sar_asr import NaraSarASR
+    from myanmar_live_translator.my_asr import make_my_asr
+    from myanmar_live_translator.nara_sar_asr import NaraSarASR
 
     assert isinstance(make_my_asr("nara_sar"), NaraSarASR)
     monkeypatch.setenv("MY_ASR", "nara-sar")
@@ -2228,7 +2228,7 @@ def test_make_my_asr_supports_nara_sar(monkeypatch):
 
 def test_nara_sar_asr_decodes_real_model():
     """Real weights (if downloaded) decode the Burmese example clip."""
-    from live_subtitle.nara_sar_asr import NaraSarASR, model_path
+    from myanmar_live_translator.nara_sar_asr import NaraSarASR, model_path
 
     model_dir = model_path()
     if not (model_dir / "onnx" / "acoustic.onnx").exists():

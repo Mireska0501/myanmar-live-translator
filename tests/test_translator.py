@@ -1,7 +1,7 @@
 import os
 import sys
 
-from live_subtitle.translator import Translator, warm_burmese
+from myanmar_live_translator.translator import Translator, warm_burmese
 
 
 def test_warm_burmese_replaces_sentence_ending():

@@ -28,10 +28,10 @@ MY→EN အတွက် ထပ်လိုတဲ့ Python packages (parent venv
 
 ## ၂။ Workspace ဖွဲ့စည်းပုံ (အတိအကျ လိုက်နာပါ)
 
-Project က parent folder ထဲက shared assets တွေကို relative path နဲ့ ရှာတယ် (`PROJECT_ROOT = live_subtitle/..`)။ ဒါကြောင့် repo ကို workspace folder တစ်ခုအောက်မှာ `live_subtitle` နာမည်နဲ့ clone ပါ —
+Project က parent folder ထဲက shared assets တွေကို relative path နဲ့ ရှာတယ် (`PROJECT_ROOT = myanmar-live-translator/..`)။ ဒါကြောင့် repo ကို workspace folder တစ်ခုအောက်မှာ `myanmar-live-translator` နာမည်နဲ့ clone ပါ —
 
 ```
-<workspace>/                      # ဥပမာ ~/live-subtitle-workspace
+<workspace>/                      # ဥပမာ ~/myanmar-live-translator-workspace
 ├── .venv/                        # Python venv (run.sh က ../.venv/bin/python ကို သုံးတယ်)
 ├── .cache/
 │   ├── huggingface/              # Qwen3-ASR-0.6B-8bit (HF cache, HF_HOME)
@@ -42,12 +42,12 @@ Project က parent folder ထဲက shared assets တွေကို relative pa
 │   └── bin/SubtitleWindow        # auto-compile (swiftc) — ကိုယ်တိုင် မလုပ်ရ
 ├── third_party/
 │   └── voxnexus-mt.cpp/          # clone + cmake build
-└── live_subtitle/                # ဒီ repo
+└── myanmar-live-translator/                # ဒီ repo
 ```
 
 ## ၃။ AI Agent အတွက် တစ်ဆင့်ချင်း runbook
 
-`<workspace>` ကို repo ရဲ့ parent folder အဖြစ် သတ်မှတ်ပြီး run ပါ။ (`cd live_subtitle` ပြီးရင် `WORKSPACE="$(cd .. && pwd)"`)
+`<workspace>` ကို repo ရဲ့ parent folder အဖြစ် သတ်မှတ်ပြီး run ပါ။ (`cd myanmar-live-translator` ပြီးရင် `WORKSPACE="$(cd .. && pwd)"`)
 
 ### Step 1 — Platform & tools စစ်
 
@@ -65,8 +65,8 @@ ffmpeg -version | head -1   # မရှိရင်: brew install ffmpeg
 ```bash
 gh auth status || gh auth login
 cd <workspace>
-gh repo clone kowinhtike/live_subtitle      # private repo (public ဖြစ်သွားရင် auth မလို)
-cd live_subtitle
+gh repo clone kowinhtike/myanmar-live-translator      # private repo (public ဖြစ်သွားရင် auth မလို)
+cd myanmar-live-translator
 ```
 
 ### Step 3 — Python venv နဲ့ dependencies
@@ -75,19 +75,19 @@ cd live_subtitle
 cd <workspace>
 python3 -m venv .venv
 .venv/bin/python -m pip install --upgrade pip
-cd live_subtitle
+cd myanmar-live-translator
 ../.venv/bin/python -m pip install -e .
 ../.venv/bin/python -m pip install mlx-audio "huggingface_hub[cli]" pytest
 # cmake မရှိရင် venv ထဲ ထည့်:
 ../.venv/bin/python -m pip install cmake
 ```
 
-(venv ကို `live_subtitle/.venv` ထဲ မထည့်ပါနဲ့ — `run.sh` က `../.venv/bin/python` ကို ရှာတယ်။)
+(venv ကို `myanmar-live-translator/.venv` ထဲ မထည့်ပါနဲ့ — `run.sh` က `../.venv/bin/python` ကို ရှာတယ်။)
 
 ### Step 4 — Models ဒေါင်းလုဒ်
 
 ```bash
-cd <workspace>/live_subtitle
+cd <workspace>/myanmar-live-translator
 export WORKSPACE="$(cd .. && pwd)"
 export HF_HOME="$WORKSPACE/.cache/huggingface"
 mkdir -p "$HF_HOME" "$WORKSPACE/.cache/models"
@@ -157,7 +157,7 @@ CMAKE="$(command -v cmake || echo "$WORKSPACE/.venv/bin/cmake")"
 ### Step 6 — Verify (agent ကိုယ်တိုင် စစ်နိုင်တဲ့ command)
 
 ```bash
-cd <workspace>/live_subtitle
+cd <workspace>/myanmar-live-translator
 # ဖိုင်တွေ ရှိ/မရှိ
 ls -lh ../.cache/models/mlx/model.safetensors \
        ../.cache/models/assets/voice-reference.wav \
@@ -172,9 +172,9 @@ env -i HOME="$HOME" \
   ../.venv/bin/python -m pytest -q --basetemp=.pytest_tmp_check
 
 # Model load smoke tests (လိုရင်)
-PYTHONPATH=src ../.venv/bin/python -c "from live_subtitle.asr import Transcriber; print('ASR ok', type(Transcriber().load()).__name__)"
-PYTHONPATH=src ../.venv/bin/python -c "from live_subtitle.tts import HowardSpeaker; HowardSpeaker().load(); print('Howard ok')"
-PYTHONPATH=src ../.venv/bin/python -c "from live_subtitle.translator import Translator; t=Translator(); t.start(); print('MT:', t.translate('Hello, how are you?')); t.close()"
+PYTHONPATH=src ../.venv/bin/python -c "from myanmar_live_translator.asr import Transcriber; print('ASR ok', type(Transcriber().load()).__name__)"
+PYTHONPATH=src ../.venv/bin/python -c "from myanmar_live_translator.tts import HowardSpeaker; HowardSpeaker().load(); print('Howard ok')"
+PYTHONPATH=src ../.venv/bin/python -c "from myanmar_live_translator.translator import Translator; t=Translator(); t.start(); print('MT:', t.translate('Hello, how are you?')); t.close()"
 ```
 
 ### Step 7 — Audio prerequisites (user ကိုယ်တိုင် လုပ်ရမယ့် GUI step)

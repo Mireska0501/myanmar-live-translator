@@ -1,8 +1,8 @@
 import pytest
 
-from live_subtitle import gui
-from live_subtitle.cli import build_parser
-from live_subtitle.gui import (
+from myanmar_live_translator import gui
+from myanmar_live_translator.cli import build_parser
+from myanmar_live_translator.gui import (
     Session,
     _web_markdown,
     build_ui,
@@ -2381,7 +2381,7 @@ def test_usage_text_is_hidden_behind_help_toggle(monkeypatch):
         if c.get("type") == "accordion"
     }
     assert any(
-        "Live Subtitle" in str(c.get("props", {}).get("value", ""))
+        "Myanmar Live Translator" in str(c.get("props", {}).get("value", ""))
         for c in components
         if c.get("type") == "markdown"
     )
@@ -2505,10 +2505,10 @@ def test_ptt_press_and_release_gate_and_status():
 
 
 def test_run_my2en_ptt_starts_overlay_and_passes_gate(monkeypatch):
-    import live_subtitle.kokoro as kokoro_mod
-    import live_subtitle.my_asr as my_asr_mod
-    import live_subtitle.my_pipeline as my_pipeline_mod
-    import live_subtitle.my_translator as my_translator_mod
+    import myanmar_live_translator.kokoro as kokoro_mod
+    import myanmar_live_translator.my_asr as my_asr_mod
+    import myanmar_live_translator.my_pipeline as my_pipeline_mod
+    import myanmar_live_translator.my_translator as my_translator_mod
 
     monkeypatch.setattr(gui, "reload_devices", lambda: [])
     monkeypatch.setattr(gui, "list_devices", lambda: [{"name": "Mic"}])
@@ -2614,9 +2614,9 @@ def test_run_my2en_ptt_starts_overlay_and_passes_gate(monkeypatch):
 
 
 def test_run_my2en_without_ptt_passes_no_gate(monkeypatch):
-    import live_subtitle.my_asr as my_asr_mod
-    import live_subtitle.my_pipeline as my_pipeline_mod
-    import live_subtitle.my_translator as my_translator_mod
+    import myanmar_live_translator.my_asr as my_asr_mod
+    import myanmar_live_translator.my_pipeline as my_pipeline_mod
+    import myanmar_live_translator.my_translator as my_translator_mod
 
     monkeypatch.setattr(gui, "reload_devices", lambda: [])
     monkeypatch.setattr(gui, "list_devices", lambda: [{"name": "Mic"}])
@@ -2949,9 +2949,9 @@ def _fake_overlay_class(overlays: list, fail: bool = False):
 
 
 def _patch_my2en_session(monkeypatch):
-    import live_subtitle.kokoro as kokoro_mod
-    import live_subtitle.my_asr as my_asr_mod
-    import live_subtitle.my_translator as my_translator_mod
+    import myanmar_live_translator.kokoro as kokoro_mod
+    import myanmar_live_translator.my_asr as my_asr_mod
+    import myanmar_live_translator.my_translator as my_translator_mod
 
     monkeypatch.setattr(gui, "reload_devices", lambda: [])
     monkeypatch.setattr(gui, "list_devices", lambda: [{"name": "Mic"}])
@@ -3094,7 +3094,7 @@ def test_session_start_both_forwards_write_to_my2en_leg_only(monkeypatch):
 
 
 def test_run_my2en_write_only_starts_overlay_and_passes_typed_queue(monkeypatch):
-    import live_subtitle.my_pipeline as my_pipeline_mod
+    import myanmar_live_translator.my_pipeline as my_pipeline_mod
 
     _patch_my2en_session(monkeypatch)
     overlays: list = []
@@ -3138,7 +3138,7 @@ def test_run_my2en_write_only_starts_overlay_and_passes_typed_queue(monkeypatch)
 
 
 def test_run_my2en_ptt_and_write_uses_both_overlay_mode(monkeypatch):
-    import live_subtitle.my_pipeline as my_pipeline_mod
+    import myanmar_live_translator.my_pipeline as my_pipeline_mod
 
     _patch_my2en_session(monkeypatch)
     overlays: list = []
@@ -3166,7 +3166,7 @@ def test_run_my2en_ptt_and_write_uses_both_overlay_mode(monkeypatch):
 
 
 def test_run_my2en_write_overlay_failure_falls_back_to_always_listening(monkeypatch):
-    import live_subtitle.my_pipeline as my_pipeline_mod
+    import myanmar_live_translator.my_pipeline as my_pipeline_mod
 
     _patch_my2en_session(monkeypatch)
     overlays: list = []

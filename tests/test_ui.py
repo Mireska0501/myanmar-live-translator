@@ -1,4 +1,4 @@
-from live_subtitle import ui
+from myanmar_live_translator import ui
 
 
 def test_subtitle_window_sends_tab_separated_lines(tmp_path, monkeypatch):

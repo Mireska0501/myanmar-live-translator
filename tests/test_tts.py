@@ -4,7 +4,7 @@ import time
 import numpy as np
 import sounddevice
 
-from live_subtitle.tts import (
+from myanmar_live_translator.tts import (
     LocalSpeakerSink,
     TTSWorker,
     _trim,
@@ -236,7 +236,7 @@ def test_local_speaker_sink_close_without_drain_aborts_playback(monkeypatch):
 
 
 def test_howard_float_speaker_yields_float32_samples():
-    from live_subtitle.tts import HowardFloatSpeaker
+    from myanmar_live_translator.tts import HowardFloatSpeaker
 
     class FakeHoward:
         def __init__(self):

@@ -1,4 +1,4 @@
-from live_subtitle.dedup import dedup_text
+from myanmar_live_translator.dedup import dedup_text
 
 
 def test_overlap_is_removed():

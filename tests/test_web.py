@@ -5,8 +5,8 @@ import urllib.request
 
 import pytest
 
-from live_subtitle.cli import build_parser
-from live_subtitle.web import PAGE, StreamHub, StreamTTSWorker, start_server
+from myanmar_live_translator.cli import build_parser
+from myanmar_live_translator.web import PAGE, StreamHub, StreamTTSWorker, start_server
 
 
 class FakeSpeaker:

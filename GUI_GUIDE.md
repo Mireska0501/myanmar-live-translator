@@ -1,13 +1,13 @@
 # GUI_GUIDE.md — Web GUI အသုံးပြုနည်း (Gradio UI)
 
-`live_subtitle` ရဲ့ Web GUI ကို browser ကနေ ဖွင့်ပြီး Start/Stop, direction,
+**Myanmar Live Translator** ရဲ့ Web GUI ကို browser ကနေ ဖွင့်ပြီး Start/Stop, direction,
 model, audio output, subtitle, diagnostics အားလုံးကို ထိန်းချုပ်နိုင်တယ်။
 ဒီဖိုင်က အဆင့်လိုက် အသုံးပြုနည်း လမ်းညွှန်ချက်ပါ။
 
 ## ၁။ ဖွင့်နည်း
 
 ```bash
-cd live_subtitle
+cd myanmar-live-translator
 ./start.sh              # GUI ဖွင့်မယ် (no flags)
 # သို့မဟုတ်
 ./run.sh --gui

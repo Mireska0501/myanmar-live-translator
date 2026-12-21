@@ -2,7 +2,7 @@
 
 ## Scope
 
-`live_subtitle` runs entirely on the local machine. No audio, text, or
+**Myanmar Live Translator** runs entirely on the local machine. No audio, text, or
 telemetry is sent to any remote service; the only outbound network access is
 downloading model weights from Hugging Face (see `MODELS.md`).
 

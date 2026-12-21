@@ -1345,7 +1345,7 @@ class Session:
                 use_write,
             ),
             daemon=True,
-            name="live-subtitle-session",
+            name="myanmar-live-translator-session",
         )
         self.thread.start()
         return True
@@ -1407,7 +1407,7 @@ class Session:
                 bool(write),
             ),
             daemon=True,
-            name="live-subtitle-both",
+            name="myanmar-live-translator-both",
         )
         self.thread.start()
         return True
@@ -3020,8 +3020,8 @@ def build_ui() -> Any:
             gr.update(value=both_note_markdown(saved)),
         )
 
-    with gr.Blocks(title="Live Subtitle — English ⇄ မြန်မာ") as demo:
-        gr.Markdown("# Live Subtitle — English ⇄ မြန်မာ")
+    with gr.Blocks(title="Myanmar Live Translator — English ⇄ မြန်မာ") as demo:
+        gr.Markdown("# Myanmar Live Translator — English ⇄ မြန်မာ")
         gr.Markdown(
             "☕ **လက်ဖက်ရည်တိုက်ရန် / Support:** "
             "[donate-win.netlify.app](https://donate-win.netlify.app/) — "

@@ -49,7 +49,7 @@ def test_launcher_install_creates_short_command_and_runs(tmp_path):
     live = home / ".local" / "bin" / "live"
     assert live.is_symlink()
     assert live.resolve() == LAUNCHER
-    assert (home / ".local" / "bin" / "live-subtitle").is_symlink()
+    assert (home / ".local" / "bin" / "myanmar-live-translator").is_symlink()
     # the short command itself must work from another directory
     run = subprocess.run(
         [str(live), "--help"], cwd=tmp_path, env=env,
@@ -72,7 +72,7 @@ def test_launcher_uninstall_removes_short_command(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     assert not (home / ".local" / "bin" / "live").exists()
-    assert not (home / ".local" / "bin" / "live-subtitle").exists()
+    assert not (home / ".local" / "bin" / "myanmar-live-translator").exists()
 
 
 def test_launcher_uninstall_leaves_foreign_files(tmp_path):

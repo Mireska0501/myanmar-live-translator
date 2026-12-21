@@ -1,7 +1,7 @@
 import math
 import struct
 
-from live_subtitle.vad import UtteranceChunker, pcm_rms
+from myanmar_live_translator.vad import UtteranceChunker, pcm_rms
 
 
 def tone(seconds: float, rate: int = 16_000, amplitude: float = 0.25) -> bytes:

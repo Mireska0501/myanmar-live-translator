@@ -1,5 +1,5 @@
 #!/bin/zsh
-# One-command launcher for live_subtitle.
+# One-command launcher for Myanmar Live Translator.
 #   ./start.sh                     -> Gradio GUI (127.0.0.1:7860)
 #   ./start.sh --direction my2en   -> CLI run with those args
 #   ./start.sh --list-devices      -> CLI device list
@@ -17,7 +17,7 @@ VENV="$PARENT/.venv"
 PY="$VENV/bin/python"
 
 usage() {
-  print -r -- "live_subtitle — one-command launcher"
+  print -r -- "Myanmar Live Translator — one-command launcher"
   print -r -- ""
   print -r -- "  ./start.sh                       Start GUI (default)"
   print -r -- "  ./start.sh --cli [args...]       Force CLI mode (args go to run.sh)"
@@ -59,7 +59,7 @@ if [[ "$MODE" == "install" || "$MODE" == "uninstall" ]]; then
   fi
   if [[ "$MODE" == "install" ]]; then
     mkdir -p "$BIN_DIR"
-    for name in live live-subtitle; do
+    for name in live myanmar-live-translator; do
       ln -sf "$ROOT/start.sh" "$BIN_DIR/$name"
     done
     print -r -- "Installed: $BIN_DIR/live  →  $ROOT/start.sh"
@@ -74,7 +74,7 @@ if [[ "$MODE" == "install" || "$MODE" == "uninstall" ]]; then
       *) print -r -- ""; print -r -- "⚠️  $BIN_DIR က PATH ထဲ မရှိသေးပါ — ~/.zshrc မှာ ထည့်ပါ: export PATH=\"$BIN_DIR:\$PATH\"" ;;
     esac
   else
-    for name in live live-subtitle; do
+    for name in live myanmar-live-translator; do
       if [[ -L "$BIN_DIR/$name" && "$(readlink "$BIN_DIR/$name")" == "$ROOT/start.sh" ]]; then
         rm -f "$BIN_DIR/$name"
         print -r -- "Removed: $BIN_DIR/$name"

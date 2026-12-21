@@ -1,4 +1,4 @@
-# Live Subtitle — English ⇄ Burmese real-time speech translation
+# Myanmar Live Translator — English ⇄ Burmese real-time speech translation
 
 A local, real-time speech translation app for macOS (Apple Silicon) with a
 Gradio web GUI and a CLI. It translates **English → Burmese** and

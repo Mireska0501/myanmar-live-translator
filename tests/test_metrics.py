@@ -1,9 +1,9 @@
 import math
 
-from live_subtitle import metrics
-from live_subtitle.gui import build_ui
-from live_subtitle.tts import LocalSpeakerSink
-from live_subtitle.web import PAGE, StreamTTSWorker
+from myanmar_live_translator import metrics
+from myanmar_live_translator.gui import build_ui
+from myanmar_live_translator.tts import LocalSpeakerSink
+from myanmar_live_translator.web import PAGE, StreamTTSWorker
 
 
 def test_record_stage_tracks_last_average_and_count():

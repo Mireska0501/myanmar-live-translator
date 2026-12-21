@@ -1,9 +1,9 @@
 import wave
 
-from live_subtitle.asr import MockTranscriber
-from live_subtitle.capture import WavFileSource
-from live_subtitle.cli import run
-from live_subtitle.vad import UtteranceChunker
+from myanmar_live_translator.asr import MockTranscriber
+from myanmar_live_translator.capture import WavFileSource
+from myanmar_live_translator.cli import run
+from myanmar_live_translator.vad import UtteranceChunker
 
 
 def make_wav(path, pcm: bytes, rate: int = 16_000) -> None:
@@ -414,7 +414,7 @@ def test_run_typed_text_repeats_are_not_deduped():
 
 
 def test_handle_text_translate_off_skips_translator():
-    from live_subtitle.cli import _handle_text
+    from myanmar_live_translator.cli import _handle_text
 
     class FailTranslator:
         def translate(self, text: str) -> str:
@@ -451,7 +451,7 @@ def test_handle_text_translate_off_skips_translator():
 
 
 def test_handle_text_ignores_empty_and_reports_translate_error():
-    from live_subtitle.cli import _handle_text
+    from myanmar_live_translator.cli import _handle_text
 
     class BrokenTranslator:
         def translate(self, text: str) -> str:
@@ -466,7 +466,7 @@ def test_handle_text_ignores_empty_and_reports_translate_error():
 
 
 def test_handle_text_speak_source_without_translator():
-    from live_subtitle.cli import _handle_text
+    from myanmar_live_translator.cli import _handle_text
 
     streamed = []
 

@@ -1,4 +1,4 @@
-# Live subtitle — English ⇄ မြန်မာ
+# Myanmar Live Translator — English ⇄ မြန်မာ
 
 **English:** [README.en.md](README.en.md) · **License:** [MIT](LICENSE) · **GUI guide:** [GUI_GUIDE.md](GUI_GUIDE.md) · **Models:** [MODELS_USAGE.md](MODELS_USAGE.md) · [MODELS.md](MODELS.md) · **Contributing:** [CONTRIBUTING.md](CONTRIBUTING.md) · **Security:** [SECURITY.md](SECURITY.md)
 
@@ -23,7 +23,7 @@ live
 တစ်ကြိမ်တည်း install လုပ်ထားပြီးသားဆိုတော့ နေရာမရွေး terminal ကနေ **`live`** လို့ ရိုက်ရုံပဲ — GUI ပွင့်လာမယ် (`http://127.0.0.1:7860`)။ အရင်က `./start.sh` နဲ့ သုံးခဲ့ရင် ဒီတစ်ကြောင်းနဲ့ `live` command ကို ထည့်နိုင်တယ်:
 
 ```bash
-cd live_subtitle
+cd myanmar-live-translator
 ./start.sh --install     # ~/.local/bin/live → start.sh (symlink)
 ./start.sh --uninstall   # ပြန်ဖျက်ချင်ရင်
 ```

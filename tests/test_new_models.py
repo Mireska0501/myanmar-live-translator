@@ -3,9 +3,9 @@ import types
 import numpy as np
 import pytest
 
-from live_subtitle import nara
-from live_subtitle.mytranslation import MyTranslationTranslator
-from live_subtitle.nara import NaraSpeaker, NaraStreamSpeaker, split_speech, split_units
+from myanmar_live_translator import nara
+from myanmar_live_translator.mytranslation import MyTranslationTranslator
+from myanmar_live_translator.nara import NaraSpeaker, NaraStreamSpeaker, split_speech, split_units
 
 
 # --- Nara Mini v1 (shoon) --------------------------------------------------
@@ -190,7 +190,7 @@ def test_mytranslation_translate_delegates_to_model():
 
 
 def test_make_my_translator_supports_mytranslation(monkeypatch):
-    from live_subtitle.my_translator import make_my_translator
+    from myanmar_live_translator.my_translator import make_my_translator
 
     translator = make_my_translator("mytranslation")
     assert isinstance(translator, MyTranslationTranslator)

@@ -1,6 +1,6 @@
-# PROJECT_STATE.md — live_subtitle current state
+# PROJECT_STATE.md — Myanmar Live Translator current state
 
-Snapshot for AI agents (last updated: 2026-12-21 11:50, Asia/Yangon).
+Snapshot for AI agents (last updated: 2026-12-21 12:25, Asia/Yangon).
 **Read this file first** — §0 is the one-screen handoff. Deeper reference:
 `MODELS_USAGE.md` (every AI model → where/how it is used: mode, pipeline
 stage, code file, runtime, default), `MODELS.md` (model install runbook),
@@ -74,7 +74,7 @@ file, and re-check model licenses.
 
 ## 1. What this project is
 
-`live_subtitle` is a macOS (Apple Silicon) **real-time speech translation** app
+**Myanmar Live Translator** is a macOS (Apple Silicon) **real-time speech translation** app
 with a Gradio GUI and a CLI. Four modes:
 
 | Direction | Flow |
@@ -90,18 +90,18 @@ GUI the default output mode is `stream` (browser audio), stored in
 
 ## 2. Repo layout and git state
 
-Workspace root: `<workspace>/` (e.g. `/path/to/Realtime Translation/`; this project lives in `<workspace>/live_subtitle/`)
+Workspace root: `<workspace>/` (e.g. `/path/to/Realtime Translation/`; this project lives in `<workspace>/myanmar-live-translator/`)
 
 ```
 .venv/                 Python 3.13 venv (gradio 6.33.1, torch, transformers, mlx, mlx_audio, mlx_qwen3_asr, onnxruntime ...)
 .cache/                models, HF cache, saved GUI settings, compiled window binary (NOT in git)
 third_party/           voxnexus-mt.cpp source/build (NOT in git)
 .workbuddy-ai/memory/  agent work logs (daily md + MEMORY.md)
-live_subtitle/         the project — its own standalone git repo (branch main)
+myanmar-live-translator/         the project — its own standalone git repo (branch main)
 ```
 
-`live_subtitle/` git: branch `main`, remote `origin`
-(`https://github.com/kowinhtike/live_subtitle.git`, **private** — user
+`myanmar-live-translator/` git: branch `main`, remote `origin`
+(`https://github.com/kowinhtike/myanmar-live-translator.git`, **private** — user
 decision 2026-12-21: keep private for now). Source code is [MIT](LICENSE);
 model weights are not in git. Committed/pushed through `e586cff` (2026-12-19:
 metrics, `start.sh` launcher, PTT overlay, Both Customize, Nara SAR ASR +
@@ -114,11 +114,16 @@ wiring, `UtteranceChunker.reset()`, tests, docs) and the draggable PTT panel
 combinable, `PTT_MODE`, `typed_queue`, `_handle_text`, tests 239 → 260, docs)
 and the overlay Edit-shortcut fix (`Cmd+A/C/V/X/Z` in the non-activating
 write panel: Edit menu + `performKeyEquivalent`), plus README status note and
-removed a duplicated README header line. Run `git log -1` for the exact HEAD.
-**Do not commit, push, release or upload anything unless the user explicitly
-asks.**
+removed a duplicated README header line. **Renamed 2026-12-21:** project,
+local folder, Python package and GitHub repo renamed from `live_subtitle` /
+`live-subtitle` to **Myanmar Live Translator** / `myanmar-live-translator`
+(GitHub `kowinhtike/myanmar-live-translator`, still private; GitHub redirects
+the old repo URL). Python package is now `myanmar_live_translator`; launcher
+symlinks are `live` and `myanmar-live-translator`. Run `git log -1` for the
+exact HEAD. **Do not commit, push, release or upload anything unless the user
+explicitly asks.**
 
-### Source files (`live_subtitle/src/live_subtitle/`)
+### Source files (`myanmar-live-translator/src/myanmar_live_translator/`)
 
 | File | Role |
 |---|---|
@@ -142,7 +147,7 @@ asks.**
 | `web.py` (586 lines) | `StreamHub` (subscriber queues maxsize 20), `StreamTTSWorker` (queue maxsize 3, drop-new), HTTP server (`/`, `/subtitle`, `/pcm` raw s16le 24 kHz, `/stream` MP3), `PAGE` JS player with `MAX_BACKLOG_SEC=4` backlog drop + auto-reconnect + `↻ Restart connection`. |
 | `dedup.py` | overlap word de-duplication. |
 | `run.sh` | wrapper: parent `.venv/bin/python`, `PYTHONPATH=src`, `HF_HOME=../.cache/huggingface`, `LANG=en_US.UTF-8`. |
-| `start.sh` (new) | One-command launcher, works from any cwd: no args → GUI; any CLI flag → CLI (`--cli`/`--gui` force mode); `--setup` creates parent venv + installs Python packages (not model weights); `--install` symlinks `live` + `live-subtitle` into first writable PATH dir (`~/.local/bin`); `--uninstall` removes only symlinks pointing to this script; preflight checks venv/packages/ffmpeg with actionable errors. |
+| `start.sh` (new) | One-command launcher, works from any cwd: no args → GUI; any CLI flag → CLI (`--cli`/`--gui` force mode); `--setup` creates parent venv + installs Python packages (not model weights); `--install` symlinks `live` + `myanmar-live-translator` into first writable PATH dir (`~/.local/bin`); `--uninstall` removes only symlinks pointing to this script; preflight checks venv/packages/ffmpeg with actionable errors. |
 
 Tests: `tests/test_{vad,dedup,translator,ui,tts,pipeline,web,gui,my_pipeline,new_models,metrics,launcher}.py`
 (260 tests total). `MODELS.md`, `AGENTS.md`, `README.md`, `PROJECT_STATE.md` are docs.
@@ -154,7 +159,7 @@ Tests: `tests/test_{vad,dedup,translator,ui,tts,pipeline,web,gui,my_pipeline,new
 - `.cache/ui_settings.json` — **current:** `{"ptt":true}` (older shape; next save writes `{"ptt":bool,"write":bool}` — Push-to-talk + Write-to-talk checkboxes; saved on every Start/Stop press; missing `write` → `false`)
 - `.cache/both_models.json` — **current:** `{"en2my":{"asr":"qwen3","translator":"mytranslation","tts":"nara"},"my2en":{"asr":"frecoco","translator":"myanmar","tts":"kokoro"}}`
 - `.cache/both_routing.json` — **current:** `{"mic":"default","speaker":"5","virtual":"2"}` (speaker 5 = MacBook Air Speakers from the smoke test; user picks AirPods in the GUI)
-- `.cache/gui-history.json`, `.cache/huggingface/`, `.cache/models/`, `.cache/bin/`, `live_subtitle/.cache/bin/`.
+- `.cache/gui-history.json`, `.cache/huggingface/`, `.cache/models/`, `.cache/bin/`, `myanmar-live-translator/.cache/bin/`.
 
 ## 3. Models and paths (weights live outside git)
 
@@ -314,7 +319,7 @@ Install steps / env overrides: `MODELS.md`.
 
 ## 5. Run / test commands
 
-From `live_subtitle/` (recommended single command):
+From `myanmar-live-translator/` (recommended single command):
 
 ```bash
 ./start.sh                                      # one command → GUI (no flags needed)
@@ -355,7 +360,7 @@ env -i HOME="$HOME" \
 GUI server in agent environment (background task, clean env, no `nohup &`):
 
 ```bash
-cd live_subtitle && env -i HOME="$HOME" \
+cd myanmar-live-translator && env -i HOME="$HOME" \
   PATH="$PWD/../.venv/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
   LANG=en_US.UTF-8 HF_HOME="$PWD/../.cache/huggingface" ./run.sh --gui
 # readiness:
@@ -373,6 +378,22 @@ Background tasks do not survive the session; restart as above if the GUI is
 unreachable.
 
 ## 6. Recent changes (newest first)
+
+- **2026-12-21 — Renamed to Myanmar Live Translator**: `live_subtitle` /
+  `live-subtitle` → **Myanmar Live Translator** / `myanmar-live-translator`.
+  GitHub repo renamed (`kowinhtike/live_subtitle` →
+  `kowinhtike/myanmar-live-translator`, private; old URL redirects), local
+  folder `myanmar-live-translator/`, Python package `src/live_subtitle/` →
+  `src/myanmar_live_translator/` (imports, `-m`, `run.sh`, `pyproject.toml`
+  name + script `myanmar-live-translator`), launcher symlinks `live` +
+  `myanmar-live-translator` (old `live-subtitle` symlink removed), GUI
+  title/header + README/AGENTS/PROJECT_STATE/CONTRIBUTING/GUI_GUIDE/MODELS/
+  SECURITY titles updated, `tests/test_gui.py` header assertion updated.
+  Also added the **Use cases** section (README.md near the top, README.en.md
+  before Features, GUI accordion `🎯 Use cases` closed by default) covering
+  language learners, video creators, international communication,
+  education/family/children (kids watching international videos with Burmese
+  subtitles + voice), accessibility, work, privacy/offline. Tests 260 pass.
 
 - **2026-12-21 — Support / "tea shop" link (optional donations)**: added
   `https://donate-win.netlify.app/` (Myanmar payment methods, may need a VPN;
@@ -591,7 +612,7 @@ unreachable.
   `MY:` + `EN:` lines; Stop → overlay process closed, status `ရပ်ထားတယ်`.
 
 - **2026-12-19 — short `live` command**: `start.sh` gained `--install`
-  (symlinks `live` and `live-subtitle` into the first writable dir among
+  (symlinks `live` and `myanmar-live-translator` into the first writable dir among
   `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`) and `--uninstall`
   (removes only symlinks pointing at this script). Installed on this machine
   at `~/.local/bin/live` → `start.sh`; `live --help` / `live --list-devices`
