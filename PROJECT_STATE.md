@@ -14,9 +14,9 @@ page, settings, troubleshooting), `README.en.md` (English quick start),
 
 **Overall: feature-complete and working on macOS (Apple Silicon).** Every
 requested feature is implemented, covered by tests (**260 passed**, ~20 s)
-and smoke-tested live in the GUI. The last pushed commit is `6604871`
-(Write-to-talk + overlay Edit-shortcut fix, 2026-12-21); working tree clean
-(see §2). Model weights and settings live in `../.cache/` (outside git) — run
+and smoke-tested live in the GUI. The last pushed commit is `62e6176`
+(rename to Myanmar Live Translator, 2026-12-21); working tree clean (see §2).
+Model weights and settings live in `../.cache/` (outside git) — run
 `MODELS.md` steps if a model is missing.
 
 | Feature | Status | Where |
