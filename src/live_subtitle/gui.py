@@ -3015,6 +3015,14 @@ def build_ui() -> Any:
             "ကြိုက်တိုင်း ပံ့ပိုးနိုင်ပါတယ် (လုံးဝ ဆန္ဒအလျောက်; မပံ့ပိုးလည်း app နဲ့ feature အားလုံး အခမဲ့ပဲ)။ "
             "ဆိုက်ကို ဝင်ဖို့ VPN လိုနိုင်ပါတယ်။ · Developer: **Win Htike**"
         )
+        gr.Markdown(
+            "🔗 **Win Htike:** "
+            "[GitHub](https://github.com/kowinhtike) · "
+            "[TikTok](https://www.tiktok.com/@itbywinhtikeofficial) · "
+            "[YouTube](https://www.youtube.com/@itbywinhtikeofficial) · "
+            "[Facebook](https://www.facebook.com/share/19mqnRka3D/) · "
+            "[Telegram](https://t.me/winailab)"
+        )
         help_btn = gr.Button("📖 အသုံးပြုနည်း / Help ပြရန်", size="sm")
         help_open = gr.Checkbox(value=False, visible=False)
         with gr.Column(visible=False) as help_group:

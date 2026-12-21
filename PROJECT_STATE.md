@@ -379,8 +379,9 @@ unreachable.
   completely optional — app stays free under MIT) to: `README.md`
   (`## ☕ လက်ဖက်ရည်တိုက်ရန် (Support)` at the end), `README.en.md`
   (`## Support` before Docs map), `CONTRIBUTING.md` (`## Support`), a static
-  footer `gr.Markdown` at the very top of the GUI (right under the title,
-  before `help_btn`; not wired to any handler), a bottom
+  footer   `gr.Markdown` at the very top of the GUI (right under the title,
+  before `help_btn`; not wired to any handler) + a second line with the
+  author's links (GitHub / TikTok / YouTube / Facebook / Telegram); a bottom
   `gr.Accordion("📚 Models & Credits — ကိုးကားချက်များ", open=True)` with the
   `MODELS_CREDIT_MD` table (every model → usage, creator / HF reference link,
   license; plus a "Built with" library line), and `.github/FUNDING.yml`

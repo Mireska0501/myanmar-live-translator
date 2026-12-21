@@ -115,6 +115,14 @@ the usual Myanmar payment methods, so you can pay whatever you can:
 - The page may require a **VPN** to open from some networks.
 - Not sure? Skip it — bug reports and feedback help just as much.
 
+## Links — Win Htike
+
+- **GitHub** — <https://github.com/kowinhtike>
+- **TikTok** — <https://www.tiktok.com/@itbywinhtikeofficial>
+- **YouTube** — <https://www.youtube.com/@itbywinhtikeofficial>
+- **Facebook** — <https://www.facebook.com/share/19mqnRka3D/>
+- **Telegram** — <https://t.me/winailab>
+
 ## Docs map
 
 | File | Contents |

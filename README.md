@@ -222,3 +222,11 @@ PYTHONPATH=src pytest -q
   မပွင့်တတ်ပါ)။
 - စိတ်မချရင် မပေးဘဲ နေနိုင်ပါတယ် — bug report / အကြံပြုချက် ပေးတာလည်း
   အများကြီး ကူညီရာရောက်ပါတယ်။
+
+## 🔗 ဆက်သွယ်ရန် / Follow — Win Htike
+
+- **GitHub** — https://github.com/kowinhtike
+- **TikTok** — https://www.tiktok.com/@itbywinhtikeofficial
+- **YouTube** — https://www.youtube.com/@itbywinhtikeofficial
+- **Facebook** — https://www.facebook.com/share/19mqnRka3D/
+- **Telegram** — https://t.me/winailab

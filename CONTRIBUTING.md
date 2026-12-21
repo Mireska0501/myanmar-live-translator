@@ -65,3 +65,9 @@ The project is free under the MIT License (author: Win Htike). An optional
 "tea shop" support page lives at <https://donate-win.netlify.app/> (may need
 a VPN; donations are never required). Contributing code, docs, or bug reports
 is equally welcome and never depends on a donation.
+
+Author links: [GitHub](https://github.com/kowinhtike) ·
+[TikTok](https://www.tiktok.com/@itbywinhtikeofficial) ·
+[YouTube](https://www.youtube.com/@itbywinhtikeofficial) ·
+[Facebook](https://www.facebook.com/share/19mqnRka3D/) ·
+[Telegram](https://t.me/winailab)
