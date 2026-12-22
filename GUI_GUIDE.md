@@ -105,7 +105,9 @@ cd myanmar-live-translator
       မလုပ်ဘဲ မူရင်းစာသားပဲ ပြ (အသံမထုတ်)။
     - **Floating subtitle window** — always-on-top floating subtitle window
       ဖွင့် (Both mode မှာ window နှစ်ခု — EN→MY နဲ့ MY→EN — တစ်ခုနဲ့တစ်ခု
-      မထပ်အောင် ရွှေ့ထားတယ်; mouse နဲ့ ဆွဲရွှေ့လို့ရတယ်)။
+      မထပ်အောင် ရွှေ့ထားတယ်; mouse နဲ့ ဆွဲရွှေ့လို့ရတယ်)။ **🤖 My Robots**
+      mode မှာတော့ ဒီ checkbox ကို ဖျောက်ထားပြီး floating window မပေါ်ဘူး
+      (စာသားကို robot box ၃ ခု + avatar bubble မှာ ပြတယ်)။
     - **🎤 Push-to-talk overlay (MY→EN / Customize — ဖိထားမှ ဖမ်း)** — default
       ပိတ်။ ခြစ်ထားပြီး **▶ Start** နှိပ်မှ စတဲ့အခါ ညာဘက်အပေါ်ထောင့်မှာ
       ခလုတ်လေး ပေါ်လာမယ်; ဖိထားစဉ်ပဲ mic ကို နားထောင်ပြီး လွှတ်လိုက်တာနဲ့
@@ -240,8 +242,36 @@ cd myanmar-live-translator
    `:8765` ဖွင့်နေချိန်) browser မှာ **`http://127.0.0.1:8765/avatar/`**
    ဖွင့်ပါ (GUI ရဲ့ link ကိုလည်း နှိပ်လို့ရတယ်)။ VRM avatar က Robot ရဲ့
    စကားသံနဲ့ ပါးစပ် lip-sync လုပ်မယ်၊ နားထောင်နေတယ် / စဉ်းစားနေတယ် /
-   ပြောနေတယ် ဟန် ပြောင်းမယ်၊ စာသား bubble တွေ ပြမယ် (viewer က
+   ပြောနေတယ် ဟန် ပြောင်းမယ်။ **စာတန်း (subtitle) က default ပိတ်ထားတယ်** —
+   ညာဘက်အပေါ်ထောင့်က **⚙️** ကို နှိပ်ပြီး **💬 စာတန်း · Show subtitles**
+   ကို ဖွင့်မှ Robot အဖြေ စာသားကို **အောက်ခြေက caption bar** ကြီးထဲမှာ
+   (🤖 AI badge နဲ့)၊ ကိုယ်ပြောတာကို အဲဒီအပေါ်က pill လေးမှာ ပြမယ်
+   (ရွေးချယ်မှုကို browser မှာ သိမ်းထားတယ်) (viewer က
    အသံမထုတ်ဘူး — အသံကို Audio output ကနေ သီးခြားနားထောင်ရတယ်)။
+   Robot ရဲ့ ခံစားချက် (mood) ကိုလည်း LLM ပြန်စာအဆုံးမှာ ထည့်တဲ့
+   `[mood:happy]` စတဲ့ tag (neutral / happy / sad / angry / surprised /
+   relaxed) ကနေ avatar မျက်နှာအမူအရာ ပြောင်းပေးတယ် — tag ကို
+   စာသား/အသံ/မှတ်တမ်းထဲ မထည့်ဘူး၊ အလှည့်အသစ်စတိုင်း neutral ပြန်။
+   Emotion အလိုက် ခေါင်းလှည့်/ကိုယ်ဟန်/လက်ဟန် အနည်းငယ်လည်း ပြောင်းတယ်
+   (happy = ခေါင်းမော့ + လက်ဖွင့် + ခေါင်းညိတ်သလို၊ sad = ခေါင်းငုံ့ +
+   ပခုံးငိုက် + လက်တွင်းသိပ်၊ surprised = ခေါင်းမော့ + လက်ဖွင့်၊
+   angry = ခေါင်းကိုင်း + တုန်ခါမှုအနည်းငယ်၊ relaxed = ခေါင်းစောင်း
+   အေးဆေး)။
+   **လက်ဟန် (code နဲ့ပဲ — `.vrma` ဖိုင် မလို)** — session စတင်ချိန် ညာလက်ကို
+   ခေါင်းဘေးမြှောက်ပြီး **လက်ပြ (wave)** ~၂ စက္ကန့်၊ စဉ်းစားနေချိန်
+   **လက်ကို မေးစေ့ဘက်မြှောက် (thinking)**၊ ပြောနေချိန် **လက်နှစ်ဖက်
+   ဗိုက်ရှေ့မှာ စကားနဲ့အတူ လှုပ်ရှား (talking)**၊ နားထောင်နေချိန်
+   ခေါင်းညိတ်။
+   **🎭 Avatar model** — robots accordion ထဲက **🎭 Avatar model** dropdown က
+   `.cache/avatar/*.vrm` ဖိုင်တွေထဲက 3D viewer မှာ ပြမယ့် model ကို
+   ရွေးတယ် (default အဖြစ် `.cache/avatar_model.json` မှာ သိမ်းတယ်)။
+   repo ထဲမှာ model ဖိုင် မပါဘူး — model မရှိသေးရင် browser viewer ရဲ့
+   **⚙️ Settings → 🎭 Avatar model → 📁 .vrm ဖိုင် ရွေးထည့်** ကနေ
+   `.vrm` ဖိုင် upload လုပ်နိုင်တယ် (`.cache/avatar/` ထဲ သိမ်းပြီး
+   viewer မှာ ချက်ချင်းပြ)။ Upload ပြီးရင် GUI က **🔄 ဖိုင်စာရင်း ပြန်စစ်**
+   နှိပ်ပြီး dropdown မှာ အသစ်ပေါ်လာတာကို ရွေးလို့ရတယ်။ Viewer ရဲ့
+   ⚙️ Settings ထဲက dropdown နဲ့လည်း model ရွေးလို့ရတယ် (အဲဒါက browser
+   တစ်ခုချင်းစီ မှတ်ထားတယ်)။
    ကိုယ်ပိုင် VRM model ကို `<workspace>/.cache/avatar/` ထဲမှာ
    `default.vrm` (သို့ တခြား `.vrm`) ထည့်ထားရင် သုံးမယ်; model မရှိရင်
    "VRM model မတွေ့ပါ" ပြမယ်။ URL မှာ `?model=<filename.vrm>` ထည့်ရင်

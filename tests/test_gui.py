@@ -1549,7 +1549,7 @@ def test_device_change_handlers_save_output_settings(monkeypatch):
     updates = by_name["on_direction_change"](
         "my2en", ["speakers", "virtual"], "0", "qwen3", "voxnexus", "howard", "en", "my", "blackhole", "1"
     )
-    assert len(updates) == 22
+    assert len(updates) == 23
     assert updates[2]["visible"] is True and updates[2]["value"] == "0"
     # BlackHole 2ch (index 1) is the system-audio input, so virtual falls back to 16ch.
     assert updates[4]["visible"] is True and updates[4]["value"] == "2"
@@ -1784,7 +1784,7 @@ def test_custom_selection_is_saved_on_every_change(monkeypatch):
         "blackhole",
         "2",
     )
-    assert len(updates) == 22
+    assert len(updates) == 23
     assert gui.load_custom_models() == {
         "source": "en",
         "target": "my",
@@ -2166,7 +2166,7 @@ def test_both_direction_change_shows_both_group_and_device_pickers(monkeypatch):
         "blackhole",
         "1",
     )
-    assert len(updates) == 22
+    assert len(updates) == 23
     assert "Both Customize" in updates[0]["value"]
     assert updates[1]["visible"] is False  # translate_off hidden in both mode
     assert updates[2]["visible"] is True and updates[2]["value"] == "auto"
@@ -2900,10 +2900,10 @@ def test_direction_change_wiring_matches_handler_outputs(monkeypatch):
     by_name, demo = _ui_handlers()
     fn = by_name["on_direction_change"]
     block = next(f for f in demo.fns.values() if f.fn is fn)
-    # The handler returns 22 updates (incl. single_boxes_row / both_boxes_row /
-    # robots_group / robots_note / robots_boxes_row);
+    # The handler returns 23 updates (incl. single_boxes_row / both_boxes_row /
+    # robots_group / robots_note / robots_boxes_row / show_window);
     # every one must be wired to a component or Gradio silently drops the tail.
-    assert len(block.outputs) == 22
+    assert len(block.outputs) == 23
 
 
 def test_direction_change_wiring_matches_handler_outputs(monkeypatch):
@@ -2911,10 +2911,10 @@ def test_direction_change_wiring_matches_handler_outputs(monkeypatch):
     by_name, demo = _ui_handlers()
     fn = by_name["on_direction_change"]
     block = next(f for f in demo.fns.values() if f.fn is fn)
-    # The handler returns 22 updates (incl. single_boxes_row / both_boxes_row /
-    # robots_group / robots_note / robots_boxes_row);
+    # The handler returns 23 updates (incl. single_boxes_row / both_boxes_row /
+    # robots_group / robots_note / robots_boxes_row / show_window);
     # every one must be wired to a component or Gradio silently drops the tail.
-    assert len(block.outputs) == 22
+    assert len(block.outputs) == 23
 
 
 # --- Write-to-talk window (typed text popup) -------------------------------

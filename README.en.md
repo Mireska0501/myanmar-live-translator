@@ -79,18 +79,35 @@ through your speakers, a virtual microphone, or a LAN browser stream.
   you define the robot's character/scenario (pre-written, auto-saved, combined
   and sent to the LLM on every Start; edits apply from the next turn). While
   the robot is busy, new input is ignored (v1). Three boxes show မြန်မာ input /
-  Robot English / Robot မြန်မာ; settings saved automatically.
+  Robot English / Robot မြန်မာ; settings saved automatically. The floating
+  subtitle window is always off in robot mode (its checkbox is hidden) — the
+  robot boxes and avatar bubbles show the text instead.
 - **🎭 3D Avatar viewer (My Robots)**: while a My Robots session is running,
   open `http://127.0.0.1:8765/avatar/` to see a VRM avatar that lip-syncs to
   the robot's TTS audio (`/pcm`), blinks, breathes and switches idle /
-  listening / thinking / speaking poses, with heard-text and reply bubbles
-  pushed over SSE (`/events`). The viewer is a separate Vite app in `avatar/`
+  listening / thinking / speaking poses, with heard/reply text pushed over
+  SSE (`/events`). **Subtitles are off by default** — open the ⚙️ Settings
+  button (top-right) and turn on **💬 စာတန်း · Show subtitles** to show the
+  AI reply in a subtitle-style caption bar at the bottom of the page (with
+  the heard line as a small pill above it); the choice is saved in the
+  browser (`localStorage`). Hand gestures are procedural (no `.vrma` clips):
+  a ~2 s wave when the session starts, hand-to-chin while thinking, soft
+  two-handed beats while speaking, and slow nods while listening. **No VRM
+  model yet?** `.vrm` files are not bundled with the repo — open ⚙️ Settings
+  (or the empty-state overlay) and use **📁 .vrm ဖိုင် ရွေးထည့်** to upload
+  one from your computer; it is stored in `.cache/avatar/`, and the same
+  panel lets you switch between installed models (per-browser choice). The
+  GUI's My Robots section also has a **🎭 Avatar model** dropdown that saves
+  the default for every viewer (`.cache/avatar_model.json`). The viewer is a separate Vite app in `avatar/`
   (React + three.js + `@pixiv/three-vrm`, built to `avatar/dist`, auto-built
   by `run.sh` when npm is available) served by the same `:8765` server. Drop
   your own model into `<workspace>/.cache/avatar/default.vrm` (or any `.vrm`
   there; `?model=<name>` switches). The viewer never plays audio itself.
-  Hand motion and emotion states (via LLM tool calling / mood tag) are future
-  steps.
+  **Emotion**: every LLM reply ends with a mood tag (e.g. `[mood:happy]`,
+  one of neutral / happy / sad / angry / surprised / relaxed) that is stripped
+  before translation, TTS and history and drives the avatar's facial
+  expression plus small per-mood head / torso / arm posture changes (resets
+  to neutral on a new turn). Hand motion is a future step.
 - **Push-to-talk overlay** for MY→EN and Customize Models with a mic source
   (hold the top-right button to talk, release to translate immediately;
   opt-in via the Options checkbox, off by default; drag its top bar to move
@@ -107,7 +124,7 @@ through your speakers, a virtual microphone, or a LAN browser stream.
   queues, 12 s monologue cap — RAM/CPU stay bounded on silence/noise.
 - **One-command launcher**: `./start.sh` (GUI by default, CLI with flags),
   `--setup`, and `--install` for a short `live` command.
-- **303 tests** (`pytest`) covering VAD, dedup, translator, UI, TTS,
+- **307 tests** (`pytest`) covering VAD, dedup, translator, UI, TTS,
   pipeline, web stream, GUI wiring, MY→EN pipeline, models, metrics, launcher,
   My Robots (Ollama client, robot chain, busy gating, role-play prompt) and
   the avatar state/routes (`test_avatar.py`).

@@ -1,11 +1,42 @@
 import { create } from "zustand";
 
+// Viewer settings live in localStorage (browser-local, survive reloads).
+//   subtitles – show the bottom caption (AI reply bar + heard pill);
+//               OFF by default — turn it on from the ⚙️ Settings panel.
+//   model     – VRM file name picked in ⚙️ Settings (null = server default).
+const SETTINGS_KEY = "avatar_settings_v1";
+const DEFAULT_SETTINGS = { subtitles: false, model: null };
+
+function loadSettings() {
+  try {
+    const raw = localStorage.getItem(SETTINGS_KEY);
+    if (!raw) return { ...DEFAULT_SETTINGS };
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return { ...DEFAULT_SETTINGS };
+    return {
+      ...DEFAULT_SETTINGS,
+      subtitles: Boolean(parsed.subtitles),
+      model: typeof parsed.model === "string" && parsed.model ? parsed.model : null,
+    };
+  } catch (error) {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+function saveSettings(settings) {
+  try {
+    localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+  } catch (error) {
+    /* private mode / storage blocked: keep the in-memory value */
+  }
+}
+
 // State pushed by the Python side over /events (server-sent events).
 //   enabled  – a My Robots session is running
 //   mode     – "idle" | "listening" | "thinking"
 //   emotion  – "neutral" | "happy" | "sad" | "angry" | "surprised" | "relaxed"
-//   text     – the robot's Burmese reply (bubble)
-//   heard    – what the user said / typed (small bubble line)
+//   text     – the robot's Burmese reply (subtitle caption)
+//   heard    – what the user said / typed (small pill above the caption)
 // `speaking` is derived locally from the /pcm audio (see lipSync.js).
 export const useAvatarStore = create((set) => ({
   connected: false,
@@ -15,8 +46,17 @@ export const useAvatarStore = create((set) => ({
   text: "",
   heard: "",
   speaking: false,
+  settings: loadSettings(),
   setSpeaking: (speaking) => set({ speaking }),
   setConnected: (connected) => set({ connected }),
+  setSetting: (key, value) =>
+    set((state) => {
+      if (!(key in DEFAULT_SETTINGS)) return state;
+      const next = key === "model" ? (value ? String(value) : null) : Boolean(value);
+      const settings = { ...state.settings, [key]: next };
+      saveSettings(settings);
+      return { settings };
+    }),
   apply: (msg) =>
     set({
       enabled: Boolean(msg.enabled),

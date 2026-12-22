@@ -26,6 +26,7 @@ import time
 from typing import Any, Callable
 
 from . import metrics
+from .avatar import EMOTIONS
 from .my_translator import make_my_translator
 from .ollama_client import (
     DEFAULT_MODEL,
@@ -46,25 +47,58 @@ DEFAULT_PROMPT = (
 DEFAULT_MEMORY_TURNS = 6
 _MYANMAR_RE = re.compile(r"[\u1000-\u109f\uAA60-\uAA7f]")
 
+# Mood tag appended by the model (stripped before translation / TTS) and the
+# instruction that teaches it the format.  The tag drives the 3D avatar's
+# facial expression (see avatar.py EMOTIONS).
+MOOD_TAG_EXAMPLE = "[mood:happy]"
+MOOD_INSTRUCTION = (
+    "Mood tag: at the very end of every reply, add exactly one mood tag "
+    "chosen from " + ", ".join(EMOTIONS) + " — for example "
+    f"{MOOD_TAG_EXAMPLE}. It only sets your avatar's facial expression, so "
+    "never explain it, translate it or mention it in the reply text."
+)
+_MOOD_RE = re.compile(
+    r"[\[\(\{]\s*\[?\s*mood\s*[:=]\s*([A-Za-z]+)\s*\]?\s*[\]\)\}]",
+    re.IGNORECASE,
+)
+
+
+def extract_mood(text: str) -> tuple[str, str]:
+    """Split ``[mood:happy]`` (or ``[[mood:happy]]`` / ``(mood=happy)``) off a reply.
+
+    Returns ``(clean_text, emotion)``: every mood tag is removed from the text
+    and the last *valid* emotion wins (``neutral`` when there is no valid tag).
+    """
+    raw = str(text or "")
+    mood = "neutral"
+    for match in _MOOD_RE.finditer(raw):
+        value = match.group(1).lower()
+        if value in EMOTIONS:
+            mood = value
+    cleaned = " ".join(_MOOD_RE.sub(" ", raw).split())
+    return cleaned, mood
+
 
 def compose_system_prompt(
     prompt: str | None = None, roleplay: str | None = None
 ) -> str:
-    """Base system instructions + optional role-play text (appended).
+    """Base system instructions + optional role-play text + mood-tag rule.
 
     The base prompt keeps the answer short, English and TTS-friendly; the
     role-play text lets the user define the robot's character/scenario without
-    losing those rules.  It is sent as the ``system`` message on every turn.
+    losing those rules; the mood instruction is always appended so the avatar
+    expression follows every reply.  Sent as the ``system`` message each turn.
     """
     base = str(prompt or "").strip() or DEFAULT_PROMPT
+    parts = [base]
     extra = str(roleplay or "").strip()
-    if not extra:
-        return base
-    return (
-        f"{base}\n\n"
-        "Role-play / character instructions (follow these while keeping the "
-        f"reply style above):\n{extra}"
-    )
+    if extra:
+        parts.append(
+            "Role-play / character instructions (follow these while keeping the "
+            f"reply style above):\n{extra}"
+        )
+    parts.append(MOOD_INSTRUCTION)
+    return "\n\n".join(parts)
 
 
 class RobotTranslator:
@@ -81,6 +115,7 @@ class RobotTranslator:
         memory_turns: int = DEFAULT_MEMORY_TURNS,
         emit: Callable[[str], None] | None = None,
         on_status: Callable[[str], None] | None = None,
+        on_mood: Callable[[str], None] | None = None,
         client: Any | None = None,
         translator_in_obj: Any | None = None,
         translator_out_obj: Any | None = None,
@@ -98,12 +133,14 @@ class RobotTranslator:
             self.memory_turns = DEFAULT_MEMORY_TURNS
         self._emit = emit
         self._on_status = on_status
+        self._on_mood = on_mood
         self._client = client or OllamaClient(url=self.url, model=self.model)
         self._translator_in = translator_in_obj
         self._translator_out = translator_out_obj
         self._history: list[dict[str, str]] = []
         self._lock = threading.Lock()
         self.last_stages: dict[str, str] = {}
+        self.last_mood = "neutral"
 
     def set_prompt(
         self, prompt: str | None = None, roleplay: str | None = None
@@ -129,6 +166,14 @@ class RobotTranslator:
             return
         try:
             self._on_status(text)
+        except Exception:
+            pass
+
+    def _mood(self, emotion: str) -> None:
+        if self._on_mood is None:
+            return
+        try:
+            self._on_mood(emotion)
         except Exception:
             pass
 
@@ -218,6 +263,17 @@ class RobotTranslator:
                 self._emit_error(exc)
                 return ""
             metrics.record_stage("llm", time.perf_counter() - started)
+            # Mood tag (e.g. "[mood:happy]") sets the avatar expression and is
+            # stripped before the reply is shown, remembered, translated or
+            # spoken.
+            reply_en, mood = extract_mood(reply_en)
+            if not reply_en:
+                self._emit_line(
+                    f"[{time.strftime('%H:%M:%S')}] ⚠️ Robot ပြန်စာ ဗလာဖြစ်နေပါ — "
+                    "ထပ်ပြောကြည့်ပါ။"
+                )
+                return ""
+            self.last_mood = mood
             if self.memory_turns > 0:
                 self._history.append({"role": "user", "content": user_text})
                 self._history.append({"role": "assistant", "content": reply_en})
@@ -225,6 +281,7 @@ class RobotTranslator:
                 if len(self._history) > limit:
                     del self._history[:-limit]
         stamp = time.strftime("%H:%M:%S")
+        self._mood(mood)
         self._emit_line(f"[{stamp}] ROBOT-EN: {reply_en}")
         if _MYANMAR_RE.search(reply_en):
             # The model already answered in Burmese: speak it without the

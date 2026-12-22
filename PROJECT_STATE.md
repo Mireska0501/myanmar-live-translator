@@ -1,6 +1,6 @@
 # PROJECT_STATE.md — Myanmar Live Translator current state
 
-Snapshot for AI agents (last updated: 2026-12-23 03:22, Asia/Yangon).
+Snapshot for AI agents (last updated: 2026-12-23 03:42, Asia/Yangon).
 **Read this file first** — §0 is the one-screen handoff. Deeper reference:
 `MODELS_USAGE.md` (every AI model → where/how it is used: mode, pipeline
 stage, code file, runtime, default), `MODELS.md` (model install runbook),
@@ -13,12 +13,13 @@ page, settings, troubleshooting), `README.en.md` (English quick start),
 ## 0. Status at a glance (handoff for the next agent)
 
 **Overall: feature-complete and working on macOS (Apple Silicon).** Every
-requested feature is implemented, covered by tests (**303 passed**, ~24 s)
+requested feature is implemented, covered by tests (**311 passed**, ~24 s)
 and smoke-tested live in the GUI. Everything through 2026-12-23 — the
 **🤖 My Robots** mode (see §6, 2026-12-23), its 🎭 Role-play / System prompt
-field and the **🎭 3D Avatar viewer** (`avatar/`, see §6) — is committed and
-pushed (run `git log -1` for the exact HEAD; the previous push was `f274567`,
-2026-12-21). Model weights
+field, the **🎭 3D Avatar viewer** (`avatar/`, see §6) and the **LLM mood tag
+→ avatar expression** link (uncommitted, see §6) — is implemented. The
+committed+pushed HEAD is `8b19b10` (previous push `f274567`, 2026-12-21);
+the mood-tag change is **not committed yet**. Model weights
 and settings live in `../.cache/` (outside git) — run `MODELS.md` steps if a
 model is missing.
 
@@ -28,8 +29,8 @@ model is missing.
 | MY→EN real-time (freococo / Raj / Nara SAR → MyanmarTranslator / VoxNexus → Kokoro / Howard / Nara) | Done, live-tested | `my_pipeline.py`, `my_asr.py`, `nara_sar_asr.py` |
 | Customize Models (input/output language + language-aware ASR/translator/TTS, saved on change) | Done | `gui.py` |
 | Both Customize (EN→MY + MY→EN in parallel, two box pairs, two floating subtitle windows) | Done, smoke-tested | `gui.py` (`Session.start_both`) |
-| 🤖 My Robots (Burmese ASR → MY→EN translator → **Ollama LLM** (URL, `think=false`) → EN→MY translator → Burmese TTS; PTT / Write-to-talk input, busy = ignore; **System prompt + 🎭 Role-play text fields**, auto-saved, sent every Start) | Done, 31 tests; committed | `robots.py`, `ollama_client.py`, `gui.py`, `my_pipeline.py`, `tools/PTTWindow.swift` |
-| 🎭 3D Avatar viewer for My Robots (separate R3F/three-vrm page at `:8765/avatar/`; VRM from `.cache/avatar/*.vrm`; state via SSE `/events`; silent lip-sync from `/pcm`; bubble; idle/listening/thinking/speaking poses; blink/breathing) | Done, 12 tests; live-tested in browser; committed | `avatar/` (Vite+React+R3F+three-vrm), `avatar.py`, `web.py` (`/avatar/`, `/avatar-config`, `/avatar-assets/`, `/events`), `gui.py` (hooks), `run.sh` (auto-build) |
+| 🤖 My Robots (Burmese ASR → MY→EN translator → **Ollama LLM** (URL, `think=false`) → EN→MY translator → Burmese TTS; PTT / Write-to-talk input, busy = ignore; **System prompt + 🎭 Role-play text fields**, auto-saved, sent every Start; **mood tag** `[mood:happy]` → avatar expression; **no floating subtitle window**) | Done, 35 tests; role-play/avatar committed, mood tag + window/emotion tweaks uncommitted | `robots.py`, `ollama_client.py`, `gui.py`, `my_pipeline.py`, `tools/PTTWindow.swift` |
+| 🎭 3D Avatar viewer for My Robots (separate R3F/three-vrm page at `:8765/avatar/`; VRM from `.cache/avatar/*.vrm`; state via SSE `/events`; silent lip-sync from `/pcm`; **⚙️ Settings** panel: subtitle toggle (default OFF, localStorage `avatar_settings_v1`) + **🎭 model picker + `.vrm` upload** (`POST /avatar-upload`); **GUI dropdown** `🎭 Avatar model` saves `.cache/avatar_model.json`; bottom caption bar for the AI reply + heard pill; idle/listening/thinking/speaking poses + procedural hand gestures (wave / thinking hand-to-chin / talking beats / listening nod); blink/breathing; **LLM mood tag → emotion expression + head/torso/arm body language**) | Done, 16 tests; live-tested in browser; committed (mood, body language, gestures, model picker uncommitted) | `avatar/` (Vite+React+R3F+three-vrm), `avatar.py`, `web.py` (`/avatar/`, `/avatar-config`, `/avatar-assets/`, `/avatar-upload`, `/events`), `gui.py` (hooks + selector), `run.sh` (auto-build) |
 | Floating subtitle window (AppKit helper, 2 windows in Both mode) | Done | `ui.py`, `tools/SubtitleWindow.swift` |
 | LAN audio stream + subtitle page (`:8765`, `/pcm`, `/stream`, `/subtitle`) + avatar routes | Done | `web.py` |
 | Push-to-talk overlay (MY→EN + Customize Models with mic source; hold to talk, off by default; drag its top bar to move, position remembered) | Done, live-tested | `tools/PTTWindow.swift`, `ui.py` (`PTTOverlay`), `cli.py` (`run(gate=...)`), `my_pipeline.py` |
@@ -72,7 +73,7 @@ model repo's license changes.
   16 GB RAM; the light default stack measured ~1.7–2.0 GB RSS.
 
 **If you pick this up:**
-1. Run the clean-env test suite (§5) — expect 303 passed.
+1. Run the clean-env test suite (§5) — expect 311 passed.
 2. Start the GUI (§5) if you need to smoke-test; in the agent environment it
    must be a background task (no `nohup &`), check `curl 127.0.0.1:7860/`.
 3. Read §4 (invariants) before touching `pipeline.py` / `my_pipeline.py`;
@@ -91,7 +92,7 @@ with a Gradio GUI and a CLI. Four modes:
 | **MY → EN** (`my2en`) | mic or system audio → `make_my_asr()` (**freococo/myanmar_asr** CPU default, **Raj-0.6B MLX streaming** via `MY_ASR=raj` / GUI, or **Nara SAR** ONNX CPU Burmese+English via `MY_ASR=nara_sar` / GUI) → `run_my_to_en()` VAD pause+settle endpoint → translator (**VoxNexus-MT-0.6B** is `make_my_translator()` default; **MyanmarTranslator-210M-Pro** is the saved GUI / Both MY→EN selection; MyTranslation-300M-Base also selectable) → English subtitles → **Kokoro-82M** TTS (or Howard/Nara) → LAN stream and/or local speakers / BlackHole virtual mic. |
 | **Customize Models** (`custom`) | User picks input language, output language, ASR, translator, TTS; language-aware choices; settings saved on every change and restored on next visit. |
 | **Both Customize** (`both`) | EN→MY and MY→EN run **in parallel on one machine**, each with its own translator/TTS instances, queues and input device: EN→MY = BlackHole 2ch → Qwen3-ASR → translator → TTS → speaker/headphone (AirPods); MY→EN = mic → freococo/Raj/Nara SAR → translator → TTS → virtual mic (BlackHole 16ch). History lines tagged `[en2my]`/`[my2en]`; combined status `EN→MY: … · MY→EN: …`; two box pairs (EN→MY: other person's English → Burmese; MY→EN: my Burmese → English); two floating subtitle windows when the option is on; models saved to `.cache/both_models.json`, routing to `.cache/both_routing.json`. |
-| **🤖 My Robots** (`robots`) | Burmese speech/typed text → Burmese ASR (freococo / Raj / Nara SAR) → **MY→EN translator** (VoxNexus / MyanmarTranslator / MyTranslation) → **Ollama LLM** (`POST {url}/api/chat`, `think=false`, URL + model configurable, conversation history) → **EN→MY translator** → Burmese TTS (Howard / Nara) → stream / speakers / virtual mic + 3 robot boxes (မြန်မာ source / Robot EN / Robot မြန်မာ). Input only through **Push-to-talk** (default when Write is off) and/or **Write-to-talk** — the mic is never open while the robot thinks/speaks (no echo); Write window's `✓ ဘာသာပြန်` OFF sends the typed text as-is to the LLM (skips MY→EN translator; LLM reply still translated unless it already contains Burmese). While the robot is busy new PTT / typed input is ignored (v1, no barge-in). Settings saved to `.cache/robots_models.json` / `.cache/robots_routing.json`. Optional **🎭 3D Avatar** viewer at `http://127.0.0.1:8765/avatar/` (same HTTP hub, always started in robots mode): VRM model from `.cache/avatar/`, state via SSE `/events` (listening/thinking/idle + bubble text), silent lip-sync from `/pcm`. |
+| **🤖 My Robots** (`robots`) | Burmese speech/typed text → Burmese ASR (freococo / Raj / Nara SAR) → **MY→EN translator** (VoxNexus / MyanmarTranslator / MyTranslation) → **Ollama LLM** (`POST {url}/api/chat`, `think=false`, URL + model configurable, conversation history) → **EN→MY translator** → Burmese TTS (Howard / Nara) → stream / speakers / virtual mic + 3 robot boxes (မြန်မာ source / Robot EN / Robot မြန်မာ). Input only through **Push-to-talk** (default when Write is off) and/or **Write-to-talk** — the mic is never open while the robot thinks/speaks (no echo); Write window's `✓ ဘာသာပြန်` OFF sends the typed text as-is to the LLM (skips MY→EN translator; LLM reply still translated unless it already contains Burmese). While the robot is busy new PTT / typed input is ignored (v1, no barge-in). Settings saved to `.cache/robots_models.json` / `.cache/robots_routing.json`. Optional **🎭 3D Avatar** viewer at `http://127.0.0.1:8765/avatar/` (same HTTP hub, always started in robots mode): VRM model from `.cache/avatar/`, state via SSE `/events` (listening/thinking/idle + bubble text), silent lip-sync from `/pcm`, facial expression + head/torso/arm posture from the LLM's **mood tag** (`[mood:happy]` … — appended to every reply by the model, stripped before translate/TTS, resets to `neutral` on a new turn). Robot mode never opens the **floating subtitle window** (`show_window` forced `False` in `on_toggle` / `Session.start` / `_run_my2en`; the checkbox is hidden while direction is `robots`). |
 
 Default for CLI is text-only; audio is opt-in (`--web` / output modes). In the
 GUI the default output mode is `stream` (browser audio), stored in
@@ -144,9 +145,9 @@ asks.**
 | File | Role |
 |---|---|
 | `cli.py` | argparse + EN→MY main loop (`run`, `_handle_chunk`, `_handle_text`); `--direction {en2my,my2en}`; `--gui`; `--english-only`; `--virtual-device`; rejects same input/output device. `run(gate=...)` supports push-to-talk for the EN→MY-style pipeline (closed gate drops frames, press starts a fresh turn, release flushes held audio immediately; `UtteranceChunker.reset()`). `run(typed_queue=...)` starts a `typed-text` daemon thread: `(text, translate)` tuples from the Write-to-talk window go straight to `_handle_text` (no ASR/VAD/gate/de-dup; `translate=False` speaks the text as-is; a `translator_lock` serialises translator calls with `_handle_chunk`). |
-| `gui.py` (~4180 lines) | Gradio UI on `127.0.0.1:7860`: direction radio (`en2my`/`my2en`/`custom`/`both`/`robots`), unified controls, audio output checkboxes (`stream`/`speakers`/`virtual`, order `AUDIO_MODE_ORDER`), device refresh, Start/Stop toggle, Customize Models accordion, Both Customize accordion (6 model pickers incl. EN→MY ASR + routing), **🤖 My Robots accordion** (robot ASR / MY→EN translator / EN→MY translator / TTS pickers, Ollama URL textbox, Ollama model dropdown (`allow_custom_value`) + `🔄 စစ်ဆေး / မော်ဒယ်စာရင်း` button, **System prompt textbox**, **🎭 Role-play textbox** (`ROBOTS_ROLEPLAY_PLACEHOLDER`, max 4000 chars), memory turns slider 0–12; 3 robot boxes + `🧹 Robot မှတ်တမ်း ရှင်းရန်` button; `on_robots_change` (9 inputs; `.change` on all pickers + `.blur` on both text fields)/`on_robots_check`/`on_load_robots` (10 outputs)/`on_clear_robot`), **Diagnostics box** (metrics), `Session` thread + `gr.Timer(0.5)` polling, settings persistence (`CUSTOM_MODELS_PATH`, `OUTPUT_SETTINGS_PATH`, `BOTH_MODELS_PATH`, `BOTH_ROUTING_PATH`, `ROBOTS_MODELS_PATH`, `ROBOTS_ROUTING_PATH`, `UI_SETTINGS_PATH`). `Session.start_both()`/`_run_both()` run two legs in parallel; thread-local `_tls.leg` + `_leg_emit()` tag lines/status per leg. Help panel hidden behind `help_btn` (`on_help_toggle`). Push-to-talk / Write-to-talk: `ptt`/`write` flags → `PTTOverlay` (mode `ptt`/`write`/`both`) + `_ptt_gate` (`_ptt_press`/`_ptt_release`, `set_leg_status`) + `_typed_queue` (`submit_text`, `_write_submit`); `_run_my2en` (MY→EN / Both MY→EN / custom MY→EN / **robots**) and `_run` (Customize Models with a mic source, EN→MY-style pipeline) both wire the overlay + gate + typed queue. Robots: `direction="robots"` forces mic source + `effective="my2en"` + robots resolved models; `Session._robots`, `_robot_busy`, `_robot_translator`, `_robot_wait_status`, `robot_user/robot_en/robot_my`; `_robot_started`/`_robot_finished` (pipeline `on_job_start`/`on_job_end`) flip busy + overlay `set_state("robot")`; busy blocks `_ptt_press` and `submit_text`; overlay gets `lock_busy=True` so the helper ignores presses in busy/robot state; `update_robot_prompt(prompt, roleplay)` pushes edited prompt/role-play to the running `RobotTranslator.set_prompt()` (live, next turn). |
+| `gui.py` (~4180 lines) | Gradio UI on `127.0.0.1:7860`: direction radio (`en2my`/`my2en`/`custom`/`both`/`robots`), unified controls, audio output checkboxes (`stream`/`speakers`/`virtual`, order `AUDIO_MODE_ORDER`), device refresh, Start/Stop toggle, Customize Models accordion, Both Customize accordion (6 model pickers incl. EN→MY ASR + routing), **🤖 My Robots accordion** (robot ASR / MY→EN translator / EN→MY translator / TTS pickers, Ollama URL textbox, Ollama model dropdown (`allow_custom_value`) + `🔄 စစ်ဆေး / မော်ဒယ်စာရင်း` button, **System prompt textbox**, **🎭 Role-play textbox** (`ROBOTS_ROLEPLAY_PLACEHOLDER`, max 4000 chars), memory turns slider 0–12; 3 robot boxes + `🧹 Robot မှတ်တမ်း ရှင်းရန်` button; `on_robots_change` (9 inputs; `.change` on all pickers + `.blur` on both text fields)/`on_robots_check`/`on_load_robots` (10 outputs)/`on_clear_robot`), **Diagnostics box** (metrics), `Session` thread + `gr.Timer(0.5)` polling, settings persistence (`CUSTOM_MODELS_PATH`, `OUTPUT_SETTINGS_PATH`, `BOTH_MODELS_PATH`, `BOTH_ROUTING_PATH`, `ROBOTS_MODELS_PATH`, `ROBOTS_ROUTING_PATH`, `UI_SETTINGS_PATH`). `Session.start_both()`/`_run_both()` run two legs in parallel; thread-local `_tls.leg` + `_leg_emit()` tag lines/status per leg. Help panel hidden behind `help_btn` (`on_help_toggle`). Push-to-talk / Write-to-talk: `ptt`/`write` flags → `PTTOverlay` (mode `ptt`/`write`/`both`) + `_ptt_gate` (`_ptt_press`/`_ptt_release`, `set_leg_status`) + `_typed_queue` (`submit_text`, `_write_submit`); `_run_my2en` (MY→EN / Both MY→EN / custom MY→EN / **robots**) and `_run` (Customize Models with a mic source, EN→MY-style pipeline) both wire the overlay + gate + typed queue. Robots: `direction="robots"` forces mic source + `effective="my2en"` + robots resolved models; `Session._robots`, `_robot_busy`, `_robot_translator`, `_robot_wait_status`, `robot_user/robot_en/robot_my`; `_robot_started`/`_robot_finished` (pipeline `on_job_start`/`on_job_end`) flip busy + overlay `set_state("robot")`; busy blocks `_ptt_press` and `submit_text`; overlay gets `lock_busy=True` so the helper ignores presses in busy/robot state; `update_robot_prompt(prompt, roleplay)` pushes edited prompt/role-play to the running `RobotTranslator.set_prompt()` (live, next turn); `_robot_mood(emotion)` → `avatar_state.update(emotion=...)` (robots only; `on_mood` callback of `RobotTranslator`), and `_ptt_press`/`_ptt_release`/`submit_text`/`_robot_started` reset the avatar emotion to `neutral` for the new turn. Robots mode forces `show_window=False` (no floating subtitle window); `on_direction_change` now returns **23** updates — the last one hides the `show_window` checkbox while direction is `robots` (`direction.change` outputs 23). |
 | `ollama_client.py` (new) | Stdlib `urllib.request` Ollama client: `normalize_url` (accepts `127.0.0.1:11434`, trims trailing `/` and pasted `/api/chat|/api/generate|/api/tags|/api`), `strip_thinking` (removes `<think>…</think>` incl. unclosed), `OllamaClient.chat(messages, *, think=False, temperature=None)` → `POST /api/chat` `{model, messages, stream:false, think:false, options:{temperature}}`; auto-retries without `think` on HTTP 400 mentioning "think"; `list_models()` / `fetch_models(url)` → `GET /api/tags` sorted names; Burmese error messages (`OllamaError`, `OllamaHTTPError`, model-not-found hint `ollama pull X`); `_urlopen` single test seam. Defaults `DEFAULT_URL="http://127.0.0.1:11434"`, `DEFAULT_MODEL="bonsai-2:4b"`, timeout 90 s. |
-| `robots.py` (new) | `compose_system_prompt(prompt, roleplay)` = base prompt (fallback `DEFAULT_PROMPT`) + optional role-play block appended (sent as the `system` message on every turn). `RobotTranslator(translator_in, translator_out, url, model, prompt, roleplay, memory_turns, emit, on_status, ...)`: `translate(text)` = MY→EN translator (`make_my_translator(choice, source="mya_Mymr", target="eng_Latn")`) → Ollama chat (system prompt + last `2*memory_turns` history messages) → EN→MY translator (`warm_burmese()`) — **the two translators can be the same or different types**; `translate_raw(text)` skips the inbound translator (Write window `ဘာသာပြန်` OFF); if the LLM reply already contains Myanmar (regex `[\u1000-\u109f\uAA60-\uAA7f]`) the outbound translator is skipped; `set_prompt(prompt=None, roleplay=None)` updates the system prompt for the next turn (thread-safe, live edit); history kept in memory (locked, trimmed), `reset()` clears, `close()` closes translators; emits `ROBOT-EN: …` (the MY→EN pipeline then emits `ROBOT-MY: …` and the source `MY: …` line; GUI maps them to the 3 robot boxes) and `⚠️ …` on error (returns `""`); `metrics.record_stage("translate_in"|"llm"|"translate_out")`. `DEFAULT_PROMPT` (voice-assistant English, 1–2 sentences), `DEFAULT_MEMORY_TURNS=6`. |
+| `robots.py` (new) | `compose_system_prompt(prompt, roleplay)` = base prompt (fallback `DEFAULT_PROMPT`) + optional role-play block appended (sent as the `system` message on every turn). `RobotTranslator(translator_in, translator_out, url, model, prompt, roleplay, memory_turns, emit, on_status, ...)`: `translate(text)` = MY→EN translator (`make_my_translator(choice, source="mya_Mymr", target="eng_Latn")`) → Ollama chat (system prompt + last `2*memory_turns` history messages) → EN→MY translator (`warm_burmese()`) — **the two translators can be the same or different types**; `translate_raw(text)` skips the inbound translator (Write window `ဘာသာပြန်` OFF); if the LLM reply already contains Myanmar (regex `[\u1000-\u109f\uAA60-\uAA7f]`) the outbound translator is skipped; `set_prompt(prompt=None, roleplay=None)` updates the system prompt for the next turn (thread-safe, live edit); history kept in memory (locked, trimmed), `reset()` clears, `close()` closes translators; emits `ROBOT-EN: …` (the MY→EN pipeline then emits `ROBOT-MY: …` and the source `MY: …` line; GUI maps them to the 3 robot boxes) and `⚠️ …` on error (returns `""`); `metrics.record_stage("translate_in"|"llm"|"translate_out")`. `DEFAULT_PROMPT` (voice-assistant English, 1–2 sentences), `DEFAULT_MEMORY_TURNS=6`. **Mood tag**: `MOOD_INSTRUCTION` (always appended by `compose_system_prompt`) tells the model to end every reply with `[mood:<emotion>]` (one of `avatar.EMOTIONS`); `extract_mood(text)` strips every tag (`[mood:happy]`, `[[mood: happy]]`, `(mood=happy)`, `[mood=happy]`, case-insensitive) and returns `(clean_text, emotion)` (last valid wins, else `neutral`); `RobotTranslator(..., on_mood=...)` calls the callback with the emotion, stores `last_mood`, and uses the cleaned reply for `ROBOT-EN:` / history / translation / TTS (a tag-only reply is rejected with a warning). |
 | `capture.py` | `SoundDeviceSource` (bounded queue maxsize 50, drop-oldest), `WavFileSource` (ffmpeg), `list_devices()`, `reload_devices()` (serialized with `_RELOAD_LOCK` for parallel legs), `virtual_output_devices()`, `find_virtual_output()`. |
 | `vad.py` | `VoiceActivityDetector` (20 ms frames, threshold 0.003, adaptive noise floor, hangover 200 ms), `UtteranceChunker` (+ `reset()` for push-to-talk turns), `pcm_rms`. |
 | `asr.py` | `Transcriber` (Qwen3-ASR-0.6B-8bit MLX), `MockTranscriber`. |
@@ -162,14 +163,14 @@ asks.**
 | `kokoro.py` | `KokoroSpeaker` (Kokoro-82M 4bit MLX, `am_liam`, 24 kHz) + `KokoroStreamSpeaker` PCM adapter. |
 | `nara.py` | `NaraSpeaker` (YeeNyunn/nara-mini-v1 ONNX CPU, voice `shoon`, 24 kHz; Burmese + English) and `NaraStreamSpeaker` (int16 PCM). |
 | `ui.py` + `tools/SubtitleWindow.swift` + `tools/PTTWindow.swift` | `SubtitleWindow`: AppKit floating subtitle window; stdin `english\tburmese\tprimary`; `primary="my"` (EN→MY) vs `"en"` (MY→EN, English top). `PTTOverlay` (`mode="ptt"|"write"|"both"`, env `PTT_MODE`; `lock_busy` attr → `PTT_LOCK_BUSY=1`): small always-on-top hold-to-talk panel and/or separate Write-to-talk window (`PTTWindow.swift`, `NSPanel`/`KeyPanel` non-activating, floating, all-spaces/fullscreen), default top-right; each has a 20 pt top drag bar (three dots, `DragBar` → `performDrag(with:)`) that moves it anywhere; PTT position saved to `PTT_POSITION_PATH` = `<project>/.cache/ptt_window.json` via `PTT_POSITION_FILE`, Write window position to `WRITE_POSITION_PATH` = `<project>/.cache/write_window.json` via `WRITE_POSITION_FILE`, the `✓ ဘာသာပြန်` checkbox state to `WRITE_SETTINGS_PATH` = `<project>/.cache/write_settings.json` via `WRITE_SETTINGS_FILE` (all validated against connected screens). PTT prints `down`/`up` (stdout). **Robot state** (`PTTState.robot`): Python sends `robot` while the LLM answers → title `🤖 ဖြေနေတယ်… ခဏစောင့်ပါ`, presses/releases ignored until `idle`; with `lock_busy` the helper also ignores presses in `busy` state. Write window: single-line `NSTextField` (placeholder `စာသားရိုက်ပါ… (Enter = ပို့)`), Enter sends `say\t<0|1>\t<text>` (IME-safe: only when no marked text), focus stays in the field after Enter (Esc / clicking outside releases), checkbox `ဘာသာပြန်` default ON, status label shows `⏳ …` then `✓ ပို့ပြီး` (`ok`, 1.8 s) or `⚠️ မပို့ရ` (`err`, 2.2 s). Python accepts `idle`/`busy`/`robot`/`ok`/`err`/`quit` on stdin; closes on stdin EOF. Auto-compile to `.cache/bin/{SubtitleWindow,PTTWindow}`. |
-| `avatar.py` (new) | Avatar bridge (stdlib only): `AvatarState` / `avatar_state` singleton — thread-safe `{enabled, mode, emotion, text, heard, seq}`; `update(...)` notifies subscribers (bounded `queue.Queue(maxsize=8)`, drop-oldest) only when something changed; `reset(enabled=...)`; `subscribe()`/`unsubscribe()`/`subscriber_count()`. Paths: `AVATAR_DIST = <repo>/avatar/dist` (built viewer), `AVATAR_ASSETS = <workspace>/.cache/avatar` (user VRM models, never in git). `list_avatar_models()` (`.vrm` files), `avatar_config()` → `{model, name, models}` (default: `AVATAR_MODEL` env → `default.vrm` → first sorted). |
-| `web.py` (700 lines) | `StreamHub` (subscriber queues maxsize 20), `StreamTTSWorker` (queue maxsize 3, drop-new), HTTP server: `/`, `/subtitle`, `/pcm` raw s16le 24 kHz, `/stream` MP3, **`/avatar` → 302 `/avatar/`**, **`/avatar/...`** static built viewer from `avatar/dist` (503 build-hint page when not built; `assets/*` immutable cache; traversal-safe), **`/avatar-config`** JSON, **`/avatar-assets/<file>`** user VRM/GLB/FBX assets from `.cache/avatar` (suffix allow-list, no subpaths), **`/events`** SSE (initial snapshot, then every `avatar_state` change; `: ping` every 15 s; ends when `hub.closed`). `PAGE` JS player with `MAX_BACKLOG_SEC=4` backlog drop + auto-reconnect + `↻ Restart connection`. |
+| `avatar.py` (new) | Avatar bridge (stdlib only): `AvatarState` / `avatar_state` singleton — thread-safe `{enabled, mode, emotion, text, heard, seq}`; `update(...)` notifies subscribers (bounded `queue.Queue(maxsize=8)`, drop-oldest) only when something changed; `reset(enabled=...)`; `subscribe()`/`unsubscribe()`/`subscriber_count()`. Paths: `AVATAR_DIST = <repo>/avatar/dist` (built viewer), `AVATAR_ASSETS = <workspace>/.cache/avatar` (user VRM models, never in git). `list_avatar_models()` / `avatar_model_names()` (`.vrm` files), `avatar_config()` → `{model, name, models}` (default: GUI-saved `.cache/avatar_model.json` → `AVATAR_MODEL` env → `default.vrm` → first sorted), `load_avatar_model_choice()` / `save_avatar_model_choice(name)`, `add_avatar_model(filename, data, overwrite=)` + `AvatarUploadError(code, message)` (basename only, no separators/dotfiles, `.vrm` suffix, `glTF` magic check, 300 MB cap, atomic write). |
+| `web.py` (700 lines) | `StreamHub` (subscriber queues maxsize 20), `StreamTTSWorker` (queue maxsize 3, drop-new), HTTP server: `/`, `/subtitle`, `/pcm` raw s16le 24 kHz, `/stream` MP3, **`/avatar` → 302 `/avatar/`**, **`/avatar/...`** static built viewer from `avatar/dist` (503 build-hint page when not built; `assets/*` immutable cache; traversal-safe), **`/avatar-config`** JSON, **`/avatar-assets/<file>`** user VRM/GLB/FBX assets from `.cache/avatar` (suffix allow-list, no subpaths), **`POST /avatar-upload?name=<file.vrm>[&overwrite=1]`** (raw `.vrm` body → `add_avatar_model`; 400 bad name/type/data/empty, 409 exists, 413 too large, 500 write; success JSON `{ok, name, url, config}`), **`/events`** SSE (initial snapshot, then every `avatar_state` change; `: ping` every 15 s; ends when `hub.closed`). `PAGE` JS player with `MAX_BACKLOG_SEC=4` backlog drop + auto-reconnect + `↻ Restart connection`. |
 | `dedup.py` | overlap word de-duplication. |
 | `run.sh` | wrapper: parent `.venv/bin/python`, `PYTHONPATH=src`, `HF_HOME=../.cache/huggingface`, `LANG=en_US.UTF-8`. Before exec, builds `avatar/` (`npm install` if `node_modules` missing + `npm run build`) when `avatar/dist/index.html` is missing or older than the viewer sources; failure is non-fatal (prints a warning; `/avatar/` shows the build hint). Skipped when `npm` is not on PATH. |
 | `start.sh` (new) | One-command launcher, works from any cwd: no args → GUI; any CLI flag → CLI (`--cli`/`--gui` force mode); `--setup` creates parent venv + installs Python packages (not model weights); `--install` symlinks `live` + `myanmar-live-translator` into first writable PATH dir (`~/.local/bin`); `--uninstall` removes only symlinks pointing to this script; preflight checks venv/packages/ffmpeg with actionable errors. |
 
 Tests: `tests/test_{vad,dedup,translator,ui,tts,pipeline,web,gui,my_pipeline,new_models,metrics,launcher,robots,avatar}.py`
-(303 tests total). `MODELS.md`, `AGENTS.md`, `README.md`, `PROJECT_STATE.md` are docs.
+(307 tests total). `MODELS.md`, `AGENTS.md`, `README.md`, `PROJECT_STATE.md` are docs.
 
 ### Avatar viewer app (`myanmar-live-translator/avatar/`, separate from the Python package)
 
@@ -177,10 +178,14 @@ Vite 6 + React 19 + `@react-three/fiber` 9 + `three` 0.173 + `@pixiv/three-vrm` 
 + `zustand` (no drei/leva/Tailwind/MediaPipe — bundle ~1.31 MB JS / 359 KB gzip).
 `base: "/avatar/"`, built into `avatar/dist` (gitignored), served by `web.py`.
 `npm run dev` (port 5173) proxies `/events`, `/pcm`, `/avatar-config`,
-`/avatar-assets` to the running app on `:8765`. Files: `src/main.jsx`,
-`src/App.jsx` (Canvas + lights + config fetch + overlays; `?model=<file.vrm>`
-overrides the default), `src/store.js` (zustand: `{connected, enabled, mode,
-emotion, text, heard, speaking}` + `startEvents()` EventSource `/events`),
+`/avatar-assets`, `/avatar-upload` to the running app on `:8765`. Files: `src/main.jsx`,
+`src/App.jsx` (Canvas + lights + config fetch + overlays; model choice =
+`?model=<file.vrm>` → browser-saved `settings.model` → server `config.name`;
+`<Avatar key={modelUrl}>` reloads on switch; empty-state overlay embeds the
+picker + upload), `src/models.js` (`fetchConfig()`, `uploadModel(file,
+{overwrite})` → `POST /avatar-upload`), `src/store.js` (zustand:
+`{connected, enabled, mode, emotion, text, heard, speaking, settings
+{subtitles, model}}` + `startEvents()` EventSource `/events`),
 `src/lipSync.js` (fetch `/pcm` stream → 40 ms RMS frames scheduled on the
 `performance.now()` clock → `getMouthLevel()` / `isSpeaking()`; never plays
 audio, no AudioContext/autoplay; reconnects every 1.5 s; debug hooks
@@ -190,11 +195,19 @@ combineSkeletons/combineMorphs/rotateVRM0`, auto head-height framing,
 `useFrame`: lip-sync visemes `aa/oh/ee/ih/ou` cycled at 8 syllables/s,
 random blink, emotion presets, breathing + state poses on normalized bones
 neck/chest/spine, relaxed arms instead of T-pose — `sign = -1` for VRM 0.x
-flips pitch/roll/arm axes; `vrm.update(delta)`), `src/components/Bubble.jsx`
-(heard pill + reply bubble, Myanmar font stack), `src/components/StatusPill.jsx`
+flips pitch/roll/arm axes; procedural gestures on upper arm / forearm Z /
+wrist: wave on session start, thinking hand to chin, speaking hand beats,
+listening nod; `vrm.update(delta)`), `src/components/Bubble.jsx`
+(heard pill + subtitle-style caption bar, only when `settings.subtitles` is on, Myanmar font stack), `src/components/Settings.jsx`
+(⚙️ settings panel: subtitle switch + `🎭 Avatar model` section, persisted in
+`localStorage`), `src/components/ModelPicker.jsx` (model `<select>` from
+`/avatar-config` + `📁 .vrm ဖိုင် ရွေးထည့်` upload button; 409 → confirm →
+`overwrite=1`; shows ✅/⚠️ message), `src/components/StatusPill.jsx`
 (mode pill + live indicator), `src/index.css`. VRM model files are NOT in the
-repo: the user drops `.vrm` files into `<workspace>/.cache/avatar/`
-(`default.vrm` preferred, or `AVATAR_MODEL=<name>`).
+repo: the user uploads a `.vrm` from the viewer (⚙️ Settings / empty-state
+overlay), drops `.vrm` files into `<workspace>/.cache/avatar/`, or picks one
+in the GUI `🎭 Avatar model` dropdown (`default.vrm` or `AVATAR_MODEL=<name>`
+also work).
 
 ### Saved settings / runtime state (parent `.cache/`)
 
@@ -205,7 +218,8 @@ repo: the user drops `.vrm` files into `<workspace>/.cache/avatar/`
 - `.cache/both_routing.json` — **current:** `{"mic":"default","speaker":"5","virtual":"2"}` (speaker 5 = MacBook Air Speakers from the smoke test; user picks AirPods in the GUI)
 - `.cache/robots_models.json` — **current:** not created until first save; defaults `{"asr":"frecoco","translator_in":"voxnexus","translator_out":"voxnexus","tts":"howard","url":"http://127.0.0.1:11434","model":"bonsai-2:4b","prompt":DEFAULT_PROMPT,"roleplay":"","memory":6}` (`ROBOTS_DEFAULT_MODELS`)
 - `.cache/robots_routing.json` — **current:** not created until first save; defaults `{"mic":"default","speaker":"auto","virtual":"2"}` (`ROBOTS_DEFAULT_ROUTING`)
-- `.cache/avatar/` — user VRM models for the 3D avatar viewer (`*.vrm`, not in git; `default.vrm` or `AVATAR_MODEL` env picks the default; served at `/avatar-assets/<name>`). Currently holds two test VRMs copied from the tutorial repo for local testing (replace with your own).
+- `.cache/avatar/` — user VRM models for the 3D avatar viewer (`*.vrm`, not in git; served at `/avatar-assets/<name>`; can be added from the viewer's ⚙️ Settings upload or dropped in by hand). Currently holds two test VRMs copied from the tutorial repo for local testing (replace with your own).
+- `.cache/avatar_model.json` — **current:** not created until the GUI `🎭 Avatar model` dropdown is used; `{"model": "<name>.vrm"}` (default priority: this file → `AVATAR_MODEL` env → `default.vrm` → first sorted; browser picker in ⚙️ Settings is per-browser `localStorage`)
 - `.cache/gui-history.json`, `.cache/huggingface/`, `.cache/models/`, `.cache/bin/`, `myanmar-live-translator/.cache/bin/`.
 
 ## 3. Models and paths (weights live outside git)
@@ -464,7 +478,7 @@ CLI flags: `--source {auto,blackhole,mic,file}`, `--file`, `--device`,
 `--debug`, `--english-only`, `--no-asr`, `--direction {en2my,my2en}`,
 `--virtual-device`, `--gui`.
 
-Tests (clean env; **303 pass** in ~24 s):
+Tests (clean env; **311 pass** in ~24 s):
 
 ```bash
 env -i HOME="$HOME" \
@@ -488,7 +502,7 @@ curl -s --retry 40 --retry-delay 1 --retry-connrefused -o /dev/null -w "gui=%{ht
 Avatar viewer dev/build (from `myanmar-live-translator/avatar/`):
 `npm install` then `npm run build` (dist → served at `:8765/avatar/` when a
 session is running); `npm run dev` → `http://localhost:5173/avatar/` proxying
-`/events`, `/pcm`, `/avatar-config`, `/avatar-assets` to `:8765`.
+`/events`, `/pcm`, `/avatar-config`, `/avatar-assets`, `/avatar-upload` to `:8765`.
 
 The server task running in the current agent session is `k2xKiI` (started
 2026-12-23 with the avatar viewer routes; previous tasks: `Fbbc5S` My Robots
@@ -503,6 +517,111 @@ Background tasks do not survive the session; restart as above if the GUI is
 unreachable.
 
 ## 6. Recent changes (newest first)
+
+- **2026-12-23 — Avatar model picker UI + GUI selector + `.vrm` upload
+  (uncommitted)**: fresh checkouts have no `.vrm` (models are never bundled),
+  so the viewer can now add and switch models itself. `avatar.py`:
+  `avatar_model_file()` (`.cache/avatar_model.json` next to `.cache/avatar/`),
+  `load_avatar_model_choice()` / `save_avatar_model_choice(name)`,
+  `avatar_model_names()`, `add_avatar_model(filename, data, overwrite=False)`
+  + `AvatarUploadError(code, message)` — rejects separators/dotfiles/empty
+  names (`bad_name`), non-`.vrm` (`bad_type`), non-`glTF` bytes (`bad_data`),
+  empty (`empty`), >300 MB (`too_large`), existing without overwrite
+  (`exists`); writes atomically; `avatar_config()` priority is now
+  GUI-saved choice → `AVATAR_MODEL` env → `default.vrm` → first sorted.
+  `web.py`: `POST /avatar-upload?name=<file.vrm>[&overwrite=1]` raw body
+  (400/409/413/500 JSON `{ok:false, code, error}`, success
+  `{ok:true, name, url, config}`), `_json_status()`. `gui.py`: robots
+  accordion gained `🎭 Avatar model` dropdown (`.cache/avatar/*.vrm`,
+  `allow_custom_value=False`) + `🔄 ဖိုင်စာရင်း ပြန်စစ်` button + hint;
+  `on_avatar_model_change()` saves the choice, `on_refresh_avatar_models()`
+  rescans; `on_load_robots()` 10 → **11** outputs (dropdown last),
+  `demo.load` updated. Viewer: `store.js` settings `{subtitles, model}`
+  (string-or-null for `model`), `src/models.js` (`fetchConfig`,
+  `uploadModel`), new `src/components/ModelPicker.jsx` (select + upload
+  button + ✅/⚠️ message, 409 → `window.confirm` → overwrite), `Settings.jsx`
+  takes `{config, onConfig}` and renders the picker, `App.jsx` reloads config
+  after upload, picks `?model=` → browser `settings.model` → server
+  `config.name`, remounts `<Avatar key={modelUrl}>`, empty-state overlay now
+  explains the missing model and embeds the picker/upload; CSS for
+  `.model-*`, `.settings-divider`, `.overlay-model`. Tests 307 → **311
+  pass** (+ `test_avatar_config_saved_choice_beats_env_and_default`,
+  `test_add_avatar_model_validates_and_stores`,
+  `test_avatar_upload_http_route`, `test_avatar_model_handlers_save_and_refresh`;
+  `test_load_robots_restores_saved_selection` 11 outputs). Live (Playwright
+  against a temp server with an empty assets dir): empty overlay → bad file
+  shows ⚠️ → real 20 MB `.vrm` upload stores + loads (metaVersion 1) →
+  second model on disk appears in ⚙️ Settings select → switch to VRM 0.x
+  model (metaVersion 0), saved in `localStorage`, persists after reload;
+  screenshots `20_empty_state.png`, `21_after_upload.png`,
+  `22_settings_model_picker.png`, `23_switched_model.png`. GUI restarted
+  (task `y91DqO`, 7860 OK; `on_load_robots` via gradio_client → 11 outputs,
+  dropdown lists both `.vrm` files). `.cache` JSONs untouched; no
+  `.cache/avatar_model.json` created yet. **Not committed/pushed yet.**
+
+- **2026-12-23 — Procedural hand gestures in the avatar viewer (uncommitted,
+  code only — no `.vrma` files needed)**: `avatar/src/components/Avatar.jsx`
+  arm block rewritten around the forearm Z hinge (`leftLowerArm` /
+  `rightLowerArm`, `leftElbowZ` / `rightElbowZ`) because the elbow X rotation
+  only twists the arm. Gestures blended over the relaxed + emotion arm pose
+  with damped weights (`thinkW`, `talkW`, `waveW`; VRM 0.x `sign` applied):
+  **wave** — right arm raised beside the head for `WAVE_SEC = 2.0` s when the
+  session starts (`store.enabled` false → true), forearm swings with
+  `sin(waveT * 13.5)`, `rightHand` X `1.5` rad turns the palm toward the
+  camera; **think** — while `mode === "thinking" && !speakingNow`, right hand
+  up to the chin/cheek (`rZ 0.8, rY 1.4, rElbowZ -2.7`); **talk** — while
+  `speakingNow`, both hands forward at belly height (`lZ -1.2, rZ 1.2`,
+  `lY/rY ∓1.4`, `lElbowZ 2.0, rElbowZ -2.0`) beating with `talkBeat`
+  (speech level); **listening** keeps the existing slow head nod. Angles
+  solved against the actual rig via browser FK (new debug handle
+  `window.__avatarVrm` alongside `window.__avatarPose`). `avatar/dist`
+  rebuilt (`index-Bl729jjn.js`, 1.31 MB). Playwright checks: thinking
+  (hand at chin), speaking (both palms forward), wave (open palm waving),
+  happy/sad/listening unchanged, VRM 0.x model also poses correctly; 0 console
+  errors. Python tests **307 pass** (JS-only change). **Not committed/pushed
+  yet.**
+
+- **2026-12-23 — Robots: no floating subtitle window + avatar emotion body
+  language (uncommitted)**: (1) robot mode forces `show_window=False`
+  (`on_toggle` robots branch, `Session.start` robots branch, `_run_my2en`
+  robots branch) and the *Floating subtitle window* checkbox is hidden while
+  the direction is `robots` (`on_direction_change` 22 → **23** outputs;
+  `direction.change` wiring updated; `test_gui.py`/`test_robots.py` counts
+  updated to 23, robots tests assert `args[5] is False` and the checkbox
+  update visible `False`/`True`). (2) `avatar/src/components/Avatar.jsx`:
+  `EMO_BODY` table — per-emotion head/torso/arm offsets (`happy`: slight
+  tilt-up + bob, arms a bit open; `sad`: head down, slumped shoulders, arms
+  tucked, elbows bent, slow sway; `angry`: head forward, tense shoulders,
+  faint tremble; `surprised`: head up/back, arms open; `relaxed`: soft tilt
+  + sway) weighted by the damped expression values so mood changes blend;
+  `emoNeckX/Y/Z`, `emoChestX`, `emoSpineX` are added on top of the
+  listening/thinking/speaking pose; `emoArmOpen` / `emoElbow` adjust the
+  relaxed-arm targets (VRM 0.x `sign` still applied). `avatar/dist` rebuilt
+  (`npm run build`, 1.31 MB JS / 360 KB gzip). Tests **307 pass**; `.cache`
+  JSONs verified unchanged; GUI server restarted with the new code.
+  **Not committed/pushed yet.**
+
+- **2026-12-23 — 🤖 LLM mood tag → avatar facial expression (uncommitted)**:
+  the robot now shows emotion on the 3D avatar. `robots.py` gained
+  `MOOD_INSTRUCTION` (always appended by `compose_system_prompt`, so existing
+  saved prompts need no edit), `extract_mood()` (strips `[mood:happy]` /
+  `[[mood: happy]]` / `(mood=happy)` tags; last valid emotion wins, else
+  `neutral`) and `RobotTranslator(on_mood=..., last_mood)`; the reply is
+  cleaned before `ROBOT-EN:` / history / EN→MY translation / TTS (a tag-only
+  reply is rejected with a warning). `gui.py`: `_robot_mood()` →
+  `avatar_state.update(emotion=...)` (robots only, passed as `on_mood` to
+  `RobotTranslator`); `_ptt_press` / `_ptt_release` / `submit_text` /
+  `_robot_started` reset the emotion to `neutral` for the new turn (the reply
+  mood stays while idle). Viewer unchanged — `Avatar.jsx` already blends the
+  `happy/sad/angry/surprised/relaxed` VRM expressions from `store.emotion`.
+  Tests 303 → **307 pass** (+ `test_compose_system_prompt_mood_instruction_lists_emotions`,
+  `test_extract_mood_parses_and_strips_tags`,
+  `test_robot_translator_mood_tag_sets_emotion_and_is_stripped`,
+  `test_robot_translator_tag_only_reply_is_rejected`; mood assertions added to
+  the avatar session-hook tests and the robots `_run_my2en` test). Live:
+  `bonsai-2:4b` followed the instruction ("… [mood:happy]" / "… [mood:sad]")
+  and the full `RobotTranslator` chain fired `on_mood("happy")` with clean
+  `ROBOT-EN` / history. **Not committed/pushed yet.**
 
 - **2026-12-23 — 🎭 3D Avatar viewer for My Robots (committed)**: new
   `avatar/` Vite app (React 19 + R3F 9 + three-vrm 3.x + zustand, no
@@ -519,7 +638,16 @@ unreachable.
   visemes aa/oh/ee/ih/ou at 8 syllables/s, attack/release damping), random
   blink, emotion presets, breathing + listening/thinking/speaking poses on
   normalized bones, relaxed arms (VRM 0.x sign flip), heard/reply bubble
-  (Myanmar font), status pill + SSE live indicator. `run.sh` builds the
+  (Myanmar font), status pill + SSE live indicator. **2026-12-23 follow-up:
+  AI reply moved to a subtitle-style bottom caption bar** (`Bubble.jsx`:
+  `.caption-wrap` at `bottom: 0` with a `🤖 AI` badge chip, `caption-text`
+  `clamp(19px, 2.6vw, 27px)`, max-height 34vh with hidden scroll; the heard
+  line became a small single-line pill above it; keyed on text for a
+  slide-in animation; responsive under 560 px). **Subtitle setting**: top-right
+  ⚙️ button opens a small settings panel with a switch "💬 စာတန်း · Show
+  subtitles" (default OFF → `Bubble` renders nothing); state lives in
+  `store.settings.subtitles` and persists to `localStorage` under
+  `avatar_settings_v1`; `Settings.jsx` added to `App.jsx`. `run.sh` builds the
   viewer automatically; `tests/test_avatar.py` (12 tests: state, config,
   static/assets/traversal, redirect, SSE stream + hub close, session hooks,
   non-robots isolation, start enabled flag, markdown); `_patch_robot_session`

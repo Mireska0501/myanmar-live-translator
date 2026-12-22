@@ -1,14 +1,17 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Canvas } from "@react-three/fiber";
 import Avatar from "./components/Avatar.jsx";
 import Bubble from "./components/Bubble.jsx";
+import ModelPicker from "./components/ModelPicker.jsx";
+import Settings from "./components/Settings.jsx";
 import StatusPill from "./components/StatusPill.jsx";
-import { startEvents } from "./store.js";
+import { useAvatarStore, startEvents } from "./store.js";
 import { startLipSync } from "./lipSync.js";
+import { fetchConfig } from "./models.js";
 
 function modelFromQuery() {
   const name = new URLSearchParams(window.location.search).get("model");
-  return name ? `/avatar-assets/${encodeURIComponent(name)}` : null;
+  return name || null;
 }
 
 export default function App() {
@@ -16,35 +19,46 @@ export default function App() {
   const [configError, setConfigError] = useState("");
   const [avatarError, setAvatarError] = useState("");
   const [loading, setLoading] = useState(true);
+  const savedModel = useAvatarStore((state) => state.settings.model);
+
+  const applyConfig = useCallback((data) => {
+    setConfig(data);
+    setConfigError("");
+  }, []);
+
+  const reloadConfig = useCallback(async () => {
+    try {
+      applyConfig(await fetchConfig());
+    } catch (error) {
+      setConfigError(String(error?.message || error));
+    }
+  }, [applyConfig]);
 
   useEffect(() => {
     const stopEvents = startEvents();
     const stopLipSync = startLipSync();
+    reloadConfig();
     return () => {
       stopEvents();
       stopLipSync();
     };
-  }, []);
+  }, [reloadConfig]);
+
+  const queryModel = modelFromQuery();
+  const names = (config?.models || []).map((item) => item.name);
+  const chosen =
+    savedModel && names.includes(savedModel) ? savedModel : config?.name || null;
+  const modelName = queryModel || chosen;
+  const modelUrl = modelName
+    ? `/avatar-assets/${encodeURIComponent(modelName)}`
+    : null;
 
   useEffect(() => {
-    let alive = true;
-    fetch("/avatar-config", { cache: "no-store" })
-      .then((response) => {
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return response.json();
-      })
-      .then((data) => {
-        if (alive) setConfig(data);
-      })
-      .catch((error) => {
-        if (alive) setConfigError(String(error?.message || error));
-      });
-    return () => {
-      alive = false;
-    };
-  }, []);
-
-  const modelUrl = modelFromQuery() || config?.model || null;
+    if (modelUrl) {
+      setLoading(true);
+      setAvatarError("");
+    }
+  }, [modelUrl]);
 
   return (
     <div className="stage">
@@ -58,6 +72,7 @@ export default function App() {
         <directionalLight position={[-2.2, 1.2, -1.6]} intensity={1.1} color="#7fb8ff" />
         {modelUrl ? (
           <Avatar
+            key={modelUrl}
             url={modelUrl}
             onReady={() => {
               setLoading(false);
@@ -72,6 +87,7 @@ export default function App() {
       </Canvas>
 
       <StatusPill />
+      <Settings config={config} onConfig={applyConfig} />
       <Bubble />
 
       {loading && modelUrl && !avatarError ? (
@@ -79,11 +95,18 @@ export default function App() {
       ) : null}
 
       {config && !modelUrl ? (
-        <div className="overlay">
-          <strong>VRM model မတွေ့ပါ</strong>
+        <div className="overlay overlay-model">
+          <strong>VRM model မတွေ့သေးပါ</strong>
           <p>
-            <code>.cache/avatar/</code> ထဲမှာ <code>.vrm</code> file ထည့်ပါ (ဥပမာ{" "}
-            <code>default.vrm</code>) ပြီး ဒီ page ကို refresh လုပ်ပါ။
+            <code>.cache/avatar/</code> ထဲမှာ <code>.vrm</code> ဖိုင် မရှိသေးပါ (model ဖိုင်တွေက
+            repo ထဲ မပါပါ)။ အောက်က ခလုတ်နဲ့ ကိုယ့်စက်ထဲက <code>.vrm</code> ဖိုင်ကို
+            ရွေးထည့်လိုက်ရုံနဲ့ <code>.cache/avatar/</code> ထဲ သိမ်းပေးမယ်။
+          </p>
+          <ModelPicker config={config} onConfig={applyConfig} variant="empty" />
+          <p className="overlay-hint">
+            VRM ဖိုင် မရှိသေးရင် VRoid Studio / VRoid Hub စတဲ့နေရာကနေ ရနိုင်ပါတယ်။
+            ဒါမှမဟုတ် <code>.cache/avatar/</code> ထဲ ကိုယ်တိုင်ထည့်ပြီး refresh
+            လုပ်လည်း ရပါတယ်။
           </p>
         </div>
       ) : null}

@@ -131,6 +131,8 @@ PTT (mic) သို့ Write-to-talk (typed)
   → Translator MY→EN: voxnexus (default) | myanmar | mytranslation
   → Ollama LLM: POST {url}/api/chat — model (default bonsai-2:4b), think=false
         system message = System prompt (အခြေခံ) + 🎭 Role-play (ရွေးထားရင်)
+                         + mood-tag ညွှန်ကြားချက် (အမြဲ) — ပြန်စာအဆုံးမှာ
+                         [mood:happy] စတဲ့ tag → avatar မျက်နှာအမူအရာ
         [ollama_client.py: OllamaClient.chat · robots.py: compose_system_prompt]
   → Translator EN→MY: voxnexus (default) | myanmar | mytranslation
         (LLM အဖြေမှာ မြန်မာစာသား ပါပြီးသားဆိုရင် ကျော်)
@@ -147,6 +149,11 @@ PTT (mic) သို့ Write-to-talk (typed)
   နဲ့ ဖွဲ့တယ် — အခြေခံ prompt နောက်မှာ role-play စာသား (ရွေးထားရင်) ပေါင်းထည့်ပြီး
   Start တိုင်း/အလှည့်တိုင်း ပို့တယ်; နှစ်ခုလုံး `.cache/robots_models.json` (`prompt`,
   `roleplay`) မှာ auto-save ဖြစ်တယ်။
+- **Mood tag → emotion**: `compose_system_prompt()` က mood-tag ညွှန်ကြားချက်ကို
+  အမြဲ ပေါင်းထည့်တယ် — LLM က ပြန်စာအဆုံးမှာ `[mood:happy]` စတဲ့ tag (neutral /
+  happy / sad / angry / surprised / relaxed) ထည့်တယ်; `robots.extract_mood()` က
+  tag ကို ဖြတ်ထုတ်ပြီး emotion ကို `on_mood` → `avatar_state.update(emotion=...)`
+  ဆီ ပို့တယ် (စာသား/အသံ/မှတ်တမ်းထဲ tag မပါ)။
 - **🎭 3D Avatar viewer** (model မပါ — rule-based): My Robots session စတိုင်း
   `avatar_state` (`avatar.py`) ကို `mode` (idle/listening/thinking/speaking)၊
   `heard` (ကိုယ်ပြောတာ) နဲ့ `text` (Robot မြန်မာအဖြေ) ဖြင့် update လုပ်တယ်;
@@ -155,9 +162,16 @@ PTT (mic) သို့ Write-to-talk (typed)
   နားထောင်ပြီး 40 ms RMS frames → mouth viseme ၅ မျိုး (`aa/ih/ee/oh/ou`)
   နဲ့ ပါးစပ်ဖွင့်ပိတ်၊ blink၊ breathing၊ state pose (idle/listening/
   thinking/speaking)၊ emotion expression (`happy/sad/angry/surprised/
-  relaxed` — preset ရှိပြီး LLM tool calling / mood tag နဲ့ ချိတ်တာ
-  နောက်အဆင့်) တို့ကို လုပ်တယ်။ VRM 0.x နဲ့ 1.0 နှစ်မျိုးလုံး ရ။ Model
-  ကို `<workspace>/.cache/avatar/default.vrm` (သို့ `.vrm` တခြား) ထည့်ပါ။
+  relaxed` — LLM mood tag နဲ့ ချိတ်ထားပြီး) နဲ့ emotion အလိုက် ခေါင်း/
+  ကိုယ်/လက်ဟန် offset အနည်းငယ် (`EMO_BODY`) တို့ကို လုပ်တယ်။ လက်ဟန် gesture
+  (code နဲ့ပဲ — `.vrma` မလို): session စတင် wave ~၂ စက္ကန့်၊ thinking
+  မေးစေ့ဘက် လက်မြှောက်၊ speaking လက်နှစ်ဖက် ဗိုက်ရှေ့ လှုပ်ရှား၊ listening
+  ခေါင်းညိတ်။ Model မရှိသေးရင် viewer ⚙️ Settings (သို့ empty-state overlay)
+  က **📁 .vrm ဖိုင် ရွေးထည့်** နဲ့ upload လုပ်နိုင်တယ် (`.cache/avatar/` ထဲ
+  သိမ်း); GUI ရဲ့ **🎭 Avatar model** dropdown က default model ကို
+  `.cache/avatar_model.json` မှာ သိမ်းတယ်; viewer ⚙️ Settings က dropdown က
+  browser တစ်ခုချင်းစီ ရွေးတယ်။ VRM 0.x နဲ့ 1.0
+  နှစ်မျိုးလုံး ရ။ Model ကို `<workspace>/.cache/avatar/default.vrm` (သို့ `.vrm` တခြား) ထည့်ပါ။
 
 ## ၃။ Default များ — အနှစ်ချုပ်
 

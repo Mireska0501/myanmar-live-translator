@@ -260,7 +260,9 @@ def test_robot_translator_translate_full_chain_and_history():
     assert tin.calls == ["မင်္ဂလာပါ"]
     assert tout.calls == ["Hi! How can I help?"]
     assert any("ROBOT-EN: Hi! How can I help?" in line for line in emitted)
-    assert client.calls[0][0] == {"role": "system", "content": "SYS"}
+    assert client.calls[0][0]["role"] == "system"
+    assert client.calls[0][0]["content"].startswith("SYS")
+    assert robots.MOOD_INSTRUCTION in client.calls[0][0]["content"]
     assert client.calls[0][1] == {"role": "user", "content": "Hello"}
     assert robot.last_stages["en"] == "Hi! How can I help?"
     assert robot.last_stages["my"] == "မင်္ဂလာပါ! ဘာကူညီရမလဲ။"
@@ -596,6 +598,7 @@ def test_on_toggle_robots_saves_models_routing_and_starts(monkeypatch):
     }
     assert kwargs["models"] == expected
     assert kwargs["ptt"] is False and kwargs["write"] is False
+    assert args[5] is False  # no floating subtitle window in robots mode
     assert gui.load_robots_models() == expected
     assert gui.load_robots_routing() == {"mic": "3", "speaker": "0", "virtual": "2"}
 
@@ -624,7 +627,7 @@ def test_session_start_robots_forces_ptt_unless_write(monkeypatch):
         [],
         None,
         False,
-        False,
+        True,  # even when requested, robots never opens a floating window
         1.25,
         direction="robots",
         translate=True,
@@ -635,6 +638,7 @@ def test_session_start_robots_forces_ptt_unless_write(monkeypatch):
     session.thread.join(timeout=5)
     args = calls[-1]
     assert args[0] == "mic"  # source forced to mic
+    assert args[5] is False  # floating subtitle window forced off
     assert args[7] == "robots"
     assert args[8] is True
     assert args[12] is True and args[13] is False  # PTT forced on
@@ -647,7 +651,7 @@ def test_session_start_robots_forces_ptt_unless_write(monkeypatch):
         [],
         None,
         False,
-        False,
+        True,
         1.25,
         direction="robots",
         translate=True,
@@ -657,6 +661,7 @@ def test_session_start_robots_forces_ptt_unless_write(monkeypatch):
     )
     session2.thread.join(timeout=5)
     args2 = calls[-1]
+    assert args2[5] is False
     assert args2[12] is False and args2[13] is True  # Write-to-talk only
     assert session2._robots is True
 
@@ -676,7 +681,7 @@ def test_robots_direction_change_shows_group_and_hides_source(monkeypatch):
         "blackhole",
         "2",
     )
-    assert len(updates) == 22
+    assert len(updates) == 23
     assert "My Robots" in updates[0]["value"]
     assert updates[1]["visible"] is False  # translate_off hidden
     assert updates[6]["visible"] is False  # custom_group hidden
@@ -689,6 +694,7 @@ def test_robots_direction_change_shows_group_and_hides_source(monkeypatch):
     assert updates[19]["visible"] is True  # robots_group shown
     assert "Ollama" in updates[20]["value"] and "think=false" in updates[20]["value"]
     assert updates[21]["visible"] is True  # robot boxes shown
+    assert updates[22]["visible"] is False  # floating subtitle window checkbox hidden
 
     back = by_name["on_direction_change"](
         "en2my",
@@ -707,6 +713,7 @@ def test_robots_direction_change_shows_group_and_hides_source(monkeypatch):
     assert back[17]["visible"] is True
     assert back[19]["visible"] is False
     assert back[21]["visible"] is False
+    assert back[22]["visible"] is True  # floating subtitle window checkbox back
 
 
 def test_session_robot_busy_ignores_ptt_and_typed_text():
@@ -832,9 +839,15 @@ def test_load_robots_restores_saved_selection(monkeypatch):
             "memory": 2,
         }
     )
+    monkeypatch.setattr(gui, "avatar_model_names", lambda: ["a.vrm", "b.vrm"])
+    monkeypatch.setattr(
+        gui,
+        "avatar_config",
+        lambda: {"model": "/avatar-assets/b.vrm", "name": "b.vrm", "models": []},
+    )
     by_name, _ = _ui_handlers()
     updates = by_name["on_load_robots"]()
-    assert len(updates) == 10
+    assert len(updates) == 11
     assert updates[0]["value"] == "raj"
     assert updates[1]["value"] == "myanmar"
     assert updates[2]["value"] == "mytranslation"
@@ -845,6 +858,35 @@ def test_load_robots_restores_saved_selection(monkeypatch):
     assert updates[7]["value"] == "You are a doctor."
     assert updates[8]["value"] == 2
     assert "Ollama" in updates[9]["value"]
+    assert updates[10]["choices"] == ["a.vrm", "b.vrm"]
+    assert updates[10]["value"] == "b.vrm"
+
+
+def test_avatar_model_handlers_save_and_refresh(monkeypatch):
+    _patch_devices(monkeypatch)
+    names = ["a.vrm", "b.vrm"]
+    saved = []
+    monkeypatch.setattr(gui, "avatar_model_names", lambda: list(names))
+    monkeypatch.setattr(
+        gui,
+        "avatar_config",
+        lambda: {"model": "/avatar-assets/a.vrm", "name": "a.vrm", "models": []},
+    )
+    monkeypatch.setattr(
+        gui, "save_avatar_model_choice", lambda name: saved.append(name) or name
+    )
+    by_name, _ = _ui_handlers()
+    assert by_name["on_avatar_model_change"]("b.vrm") is None
+    assert saved == ["b.vrm"]
+
+    # Refresh keeps a still-valid selection, otherwise falls back to the default.
+    update = by_name["on_refresh_avatar_models"]("b.vrm")
+    assert update["choices"] == names and update["value"] == "b.vrm"
+    update = by_name["on_refresh_avatar_models"]("gone.vrm")
+    assert update["choices"] == names and update["value"] == "a.vrm"
+    names.append("c.vrm")
+    update = by_name["on_refresh_avatar_models"]("b.vrm")
+    assert update["choices"] == ["a.vrm", "b.vrm", "c.vrm"]
 
 
 # --- GUI: _run_my2en robots branch (busy gating, overlay, statuses) --------
@@ -1019,6 +1061,7 @@ def test_run_my2en_robots_busy_gating_and_overlay(monkeypatch):
     assert created["prompt"] == "Be brief."
     assert created["roleplay"] == "Speak like a pirate captain."
     assert created["memory_turns"] == 4
+    assert created["on_mood"] == session._robot_mood
     assert captured["target_code"] == "ROBOT-MY"
     assert captured["source_code"] == "MY"
     assert captured["on_job_start"] is not None and captured["on_job_end"] is not None
@@ -1108,17 +1151,90 @@ def test_run_my2en_robots_overlay_failure_is_an_error(monkeypatch):
 
 def test_compose_system_prompt_appends_roleplay():
     base = "Be brief and answer in English."
-    assert robots.compose_system_prompt(base, "") == base
-    assert robots.compose_system_prompt(base, None) == base
-    assert robots.compose_system_prompt("", "") == robots.DEFAULT_PROMPT
+    plain = robots.compose_system_prompt(base, "")
+    assert plain.startswith(base)
+    assert robots.MOOD_INSTRUCTION in plain
+    assert robots.compose_system_prompt(base, None) == plain
+    assert robots.compose_system_prompt("", "").startswith(robots.DEFAULT_PROMPT)
     combined = robots.compose_system_prompt(base, "  You are a pirate.  ")
     assert combined.startswith(base)
     assert "You are a pirate." in combined
     assert "Role-play" in combined
+    assert robots.MOOD_INSTRUCTION in combined
     # Default base keeps its TTS-friendly rules when only role-play is set.
     default_combined = robots.compose_system_prompt("", "You are a doctor.")
     assert robots.DEFAULT_PROMPT in default_combined
     assert "You are a doctor." in default_combined
+
+
+def test_compose_system_prompt_mood_instruction_lists_emotions():
+    prompt = robots.compose_system_prompt("SYS", "")
+    assert "Mood tag" in prompt
+    assert "[mood:happy]" in prompt
+    for emotion in ("neutral", "happy", "sad", "angry", "surprised", "relaxed"):
+        assert emotion in robots.MOOD_INSTRUCTION
+
+
+def test_extract_mood_parses_and_strips_tags():
+    assert robots.extract_mood("Hello! [mood:happy]") == ("Hello!", "happy")
+    assert robots.extract_mood("Hello! [[mood: Happy]]") == ("Hello!", "happy")
+    assert robots.extract_mood("[mood=surprised] Wow!") == ("Wow!", "surprised")
+    assert robots.extract_mood("OK (mood: relaxed)") == ("OK", "relaxed")
+    assert robots.extract_mood("No tag here.") == ("No tag here.", "neutral")
+    # Unknown mood is stripped but ignored -> neutral.
+    assert robots.extract_mood("Hmm [mood:sleepy]") == ("Hmm", "neutral")
+    # Multiple tags: the last valid one wins, all are removed.
+    assert (
+        robots.extract_mood("A [mood:happy] B [mood:sad] C") == ("A B C", "sad")
+    )
+    assert robots.extract_mood("") == ("", "neutral")
+
+
+def test_robot_translator_mood_tag_sets_emotion_and_is_stripped():
+    tin = _FakeTranslator({"မင်္ဂလာပါ": "Hello"})
+    tout = _FakeTranslator({"Hi there!": "မင်္ဂလာပါခင်ဗျာ။"})
+    client = _FakeChat(["Hi there! [mood:happy]", "Fine."])
+    moods = []
+    emitted = []
+    robot = RobotTranslator(
+        memory_turns=2,
+        emit=emitted.append,
+        on_mood=moods.append,
+        client=client,
+        translator_in_obj=tin,
+        translator_out_obj=tout,
+    )
+    assert robot.translate("မင်္ဂလာပါ") == "မင်္ဂလာပါခင်ဗျာ။"
+    assert moods == ["happy"]
+    assert robot.last_mood == "happy"
+    # Tag is not shown, translated, remembered or spoken.
+    assert tout.calls == ["Hi there!"]
+    assert any("ROBOT-EN: Hi there!" in line for line in emitted)
+    assert not any("mood" in line.lower() for line in emitted)
+    assert robot._history[-1] == {"role": "assistant", "content": "Hi there!"}
+
+    # A reply without a tag resets the mood to neutral.
+    robot.translate("ထပ်ပြော")
+    assert moods == ["happy", "neutral"]
+    assert robot.last_mood == "neutral"
+
+
+def test_robot_translator_tag_only_reply_is_rejected():
+    client = _FakeChat(["[mood:happy]"])
+    moods = []
+    emitted = []
+    robot = RobotTranslator(
+        memory_turns=2,
+        emit=emitted.append,
+        on_mood=moods.append,
+        client=client,
+        translator_in_obj=_FakeTranslator({}),
+        translator_out_obj=_FakeTranslator({}),
+    )
+    assert robot.translate_raw("hi") == ""
+    assert moods == []
+    assert robot._history == []
+    assert any("ဗလာဖြစ်နေပါ" in line for line in emitted)
 
 
 def test_robot_translator_roleplay_in_system_message_and_live_update():
@@ -1146,7 +1262,9 @@ def test_robot_translator_roleplay_in_system_message_and_live_update():
     assert "pirate" not in system2
     # Empty role-play clears it; empty base falls back to DEFAULT_PROMPT.
     robot.set_prompt("", "")
-    assert robot.prompt == robots.DEFAULT_PROMPT
+    assert robot.prompt.startswith(robots.DEFAULT_PROMPT)
+    assert "pirate" not in robot.prompt
+    assert robots.MOOD_INSTRUCTION in robot.prompt
     assert robot.roleplay == ""
 
 

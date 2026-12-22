@@ -18,7 +18,12 @@ from pathlib import Path
 from typing import Any
 
 from .asr import Transcriber
-from .avatar import avatar_state
+from .avatar import (
+    avatar_config,
+    avatar_model_names,
+    avatar_state,
+    save_avatar_model_choice,
+)
 from .capture import (
     VIRTUAL_OUTPUT_KEYWORDS,
     SoundDeviceSource,
@@ -1332,13 +1337,13 @@ class Session:
             return
         self._ptt_gate.set()
         if self._robots:
-            avatar_state.update(mode="listening")
+            avatar_state.update(mode="listening", emotion="neutral")
         self.set_leg_status(leg, f"● ဖမ်းနေတယ် — {label}")
 
     def _ptt_release(self, leg: str | None, label: str) -> None:
         self._ptt_gate.clear()
         if self._robots:
-            avatar_state.update(mode="thinking")
+            avatar_state.update(mode="thinking", emotion="neutral")
         waiting = f"🎤 PTT — ဖိထားပြီး ပြောပါ · {label}"
         if not self.running():
             return
@@ -1381,7 +1386,7 @@ class Session:
             except queue.Full:
                 return False
         if self._robots:
-            avatar_state.update(mode="thinking", heard=cleaned)
+            avatar_state.update(mode="thinking", heard=cleaned, emotion="neutral")
         return True
 
     def _write_submit(
@@ -1412,7 +1417,7 @@ class Session:
             self._robot_busy = True
             self.robot_en = ""
             self.robot_my = ""
-        avatar_state.update(mode="thinking")
+        avatar_state.update(mode="thinking", emotion="neutral")
         overlay = self._ptt_overlay
         if overlay is not None:
             try:
@@ -1420,6 +1425,12 @@ class Session:
             except Exception:
                 pass
         self.set_status("🤖 ဖြေနေတယ် — ခဏစောင့်ပါ …")
+
+    def _robot_mood(self, emotion: str) -> None:
+        """Worker thread: the robot reply's mood tag drives the avatar face."""
+        if not self._robots:
+            return
+        avatar_state.update(emotion=str(emotion or "neutral"))
 
     def _robot_finished(self) -> None:
         """Worker thread: the robot reply is done — listen again."""
@@ -1593,10 +1604,13 @@ class Session:
         if robots:
             # My Robots always runs on the microphone, always translates, and
             # always gates the mic through the PTT / Write-to-talk overlay.
+            # It shows its text in the three robot boxes + avatar bubbles, so
+            # the floating subtitle window is always off in robot mode.
             models = resolve_robots_models(models)
             source_kind = "mic"
             translate = True
             english_only = False
+            show_window = False
         effective = (
             "my2en" if robots else effective_direction(direction, models.get("asr"))
         )
@@ -2186,10 +2200,12 @@ class Session:
         leg = getattr(self._tls, "leg", None) if self._both else None
         custom = bool(models.get("source") and models.get("target")) and not robots
         if robots:
-            # My Robots: mic only, PTT / Write-to-talk overlay always on.
+            # My Robots: mic only, PTT / Write-to-talk overlay always on;
+            # no floating subtitle window (boxes + avatar bubbles show text).
             models = resolve_robots_models(models)
             source_kind = "mic"
             source_lang, target_lang = "my", "my"
+            show_window = False
             asr_choice = models.get("asr") or None
             translator_choice = None
             tts_choice = models.get("tts", "howard")
@@ -2332,6 +2348,7 @@ class Session:
                     memory_turns=models["memory"],
                     emit=self._leg_emit(leg),
                     on_status=self.set_status,
+                    on_mood=self._robot_mood,
                 )
                 self._robot_translator = translator
                 translator.load()
@@ -2681,6 +2698,8 @@ def build_ui() -> Any:
     saved_ui = load_ui_settings()
     both_choices = both_model_choices()
     robot_choices = robots_model_choices()
+    initial_avatar_names = avatar_model_names()
+    initial_avatar_model = avatar_config()["name"] or ""
     initial_mic_choices = input_devices()
     _, initial_mic = merge_choices(
         initial_mic_choices, saved_both_routing["mic"], "default"
@@ -2904,7 +2923,7 @@ def build_ui() -> Any:
                 modes,
                 speaker_device,
                 False,
-                bool(show_window),
+                False,  # robots: no floating subtitle window
                 float(speed),
                 direction="robots",
                 translate=True,
@@ -3105,6 +3124,7 @@ def build_ui() -> Any:
             gr.update(visible=robots),
             robots_note_update,
             gr.update(visible=robots),
+            gr.update(visible=not robots),
         )
 
     def on_language_change(
@@ -3577,6 +3597,8 @@ def build_ui() -> Any:
         """Reload the saved My Robots selection from disk when a page opens."""
         saved = load_robots_models()
         choices = robots_model_choices()
+        avatar_names = avatar_model_names()
+        avatar_chosen = avatar_config()["name"] or ""
         return (
             gr.update(choices=choices["asr"], value=saved["asr"]),
             gr.update(choices=choices["translator"], value=saved["translator_in"]),
@@ -3588,7 +3610,19 @@ def build_ui() -> Any:
             gr.update(value=saved["roleplay"]),
             gr.update(value=saved["memory"]),
             gr.update(value=robots_note_markdown(saved)),
+            gr.update(choices=avatar_names, value=avatar_chosen or None),
         )
+
+    def on_avatar_model_change(name: Any) -> None:
+        """🎭 Avatar model dropdown: remember the default for the 3D viewer."""
+        save_avatar_model_choice(str(name or ""))
+
+    def on_refresh_avatar_models(current: Any) -> Any:
+        """🔄 rescan ``.cache/avatar`` for ``.vrm`` files (e.g. after upload)."""
+        names = avatar_model_names()
+        chosen = avatar_config()["name"] or ""
+        value = str(current or "") if str(current or "") in names else (chosen or None)
+        return gr.update(choices=names, value=value)
 
     def on_clear_robot() -> tuple[Any, ...]:
         """🧹 button: clear the conversation history and robot boxes."""
@@ -3790,6 +3824,22 @@ def build_ui() -> Any:
                 placeholder=ROBOTS_ROLEPLAY_PLACEHOLDER,
                 lines=3,
                 max_lines=8,
+            )
+            with gr.Row():
+                robots_avatar = gr.Dropdown(
+                    choices=initial_avatar_names,
+                    value=initial_avatar_model or None,
+                    label="🎭 Avatar model — 3D viewer မှာ ပြမယ့် VRM (`.cache/avatar/*.vrm`)",
+                    allow_custom_value=False,
+                )
+                robots_avatar_refresh_btn = gr.Button("🔄 ဖိုင်စာရင်း ပြန်စစ်", size="sm")
+            gr.Markdown(
+                "🎭 **Avatar model:** `.cache/avatar/` ထဲက `.vrm` ဖိုင်တွေပါ — "
+                "မရှိသေးရင် (repo အသစ်မှာ model မပါဘူး) browser ရဲ့ "
+                "**⚙️ Settings → 🎭 Avatar model** ကနေ `.vrm` ဖိုင် upload "
+                "လုပ်နိုင်တယ် (သို့ `.cache/avatar/` ထဲ ကိုယ်တိုင်ထည့်ပါ)။ "
+                "ဒီမှာ ရွေးထားတာကို default အဖြစ် သိမ်းထားမယ်; "
+                "viewer ထဲက ⚙️ Settings မှာလည်း ကိုယ်တိုင်ပြောင်းလို့ရတယ်။"
             )
         with gr.Row() as source_kind_row:
             source_kind = gr.Radio(
@@ -4029,6 +4079,7 @@ def build_ui() -> Any:
                 robots_group,
                 robots_note,
                 robots_boxes_row,
+                show_window,
             ],
         )
         source_lang.change(
@@ -4081,6 +4132,16 @@ def build_ui() -> Any:
             robots_roleplay,
             robots_memory,
         ]
+        robots_avatar.change(
+            on_avatar_model_change,
+            inputs=[robots_avatar],
+            outputs=None,
+        )
+        robots_avatar_refresh_btn.click(
+            on_refresh_avatar_models,
+            inputs=[robots_avatar],
+            outputs=[robots_avatar],
+        )
         for robot_picker in robot_pickers:
             robot_picker.change(
                 on_robots_change,
@@ -4182,6 +4243,7 @@ def build_ui() -> Any:
                 robots_roleplay,
                 robots_memory,
                 robots_note,
+                robots_avatar,
             ],
         )
         demo.load(

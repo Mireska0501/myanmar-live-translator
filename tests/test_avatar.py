@@ -114,6 +114,128 @@ def test_avatar_config_picks_default_and_env(tmp_path, monkeypatch):
     assert config["model"] == "/avatar-assets/b.vrm"
 
 
+def test_avatar_config_saved_choice_beats_env_and_default(tmp_path, monkeypatch):
+    assets = tmp_path / "avatar"
+    assets.mkdir()
+    (assets / "a.vrm").write_bytes(b"glTF-a")
+    (assets / "b.vrm").write_bytes(b"glTF-b")
+    (assets / "default.vrm").write_bytes(b"glTF-d")
+    monkeypatch.setattr(avatar, "AVATAR_ASSETS", assets)
+    monkeypatch.setenv("AVATAR_MODEL", "a.vrm")
+
+    assert avatar.load_avatar_model_choice() == ""
+    assert avatar.save_avatar_model_choice("b.vrm") == "b.vrm"
+    assert avatar.load_avatar_model_choice() == "b.vrm"
+    config = avatar.avatar_config()
+    assert config["name"] == "b.vrm"
+    assert config["model"] == "/avatar-assets/b.vrm"
+    assert avatar_model_file_json(tmp_path) == {"model": "b.vrm"}
+
+    # Unknown names are ignored (falls back to AVATAR_MODEL / default.vrm).
+    assert avatar.save_avatar_model_choice("missing.vrm") == ""
+    assert avatar.avatar_config()["name"] == "a.vrm"
+    monkeypatch.delenv("AVATAR_MODEL")
+    assert avatar.avatar_config()["name"] == "default.vrm"
+
+
+def avatar_model_file_json(tmp_path):
+    return json.loads((tmp_path / "avatar_model.json").read_text(encoding="utf-8"))
+
+
+def test_add_avatar_model_validates_and_stores(tmp_path, monkeypatch):
+    assets = tmp_path / "avatar"
+    monkeypatch.setattr(avatar, "AVATAR_ASSETS", assets)
+
+    model = avatar.add_avatar_model("Hero.vrm", b"glTF-hero")
+    assert model == {"name": "Hero.vrm", "url": "/avatar-assets/Hero.vrm"}
+    assert (assets / "Hero.vrm").read_bytes() == b"glTF-hero"
+    assert avatar.avatar_model_names() == ["Hero.vrm"]
+
+    with pytest.raises(avatar.AvatarUploadError) as info:
+        avatar.add_avatar_model("Hero.vrm", b"glTF-new")
+    assert info.value.code == "exists"
+    assert (assets / "Hero.vrm").read_bytes() == b"glTF-hero"
+
+    assert avatar.add_avatar_model("Hero.vrm", b"glTF-new", overwrite=True) == model
+    assert (assets / "Hero.vrm").read_bytes() == b"glTF-new"
+
+    for bad_name, code in (
+        ("../evil.vrm", "bad_name"),
+        ("sub/evil.vrm", "bad_name"),
+        ("C:\\downloads\\Hero.vrm", "bad_name"),
+        (".hidden.vrm", "bad_name"),
+        ("", "bad_name"),
+        ("hero.txt", "bad_type"),
+        ("hero", "bad_type"),
+    ):
+        with pytest.raises(avatar.AvatarUploadError) as info:
+            avatar.add_avatar_model(bad_name, b"glTF-x")
+        assert info.value.code == code
+
+    with pytest.raises(avatar.AvatarUploadError) as info:
+        avatar.add_avatar_model("fake.vrm", b"not a vrm")
+    assert info.value.code == "bad_data"
+    with pytest.raises(avatar.AvatarUploadError) as info:
+        avatar.add_avatar_model("empty.vrm", b"")
+    assert info.value.code == "empty"
+
+    monkeypatch.setattr(avatar, "AVATAR_UPLOAD_MAX_BYTES", 4)
+    with pytest.raises(avatar.AvatarUploadError) as info:
+        avatar.add_avatar_model("big.vrm", b"glTF-too-big")
+    assert info.value.code == "too_large"
+    assert not (assets / "big.vrm").exists()
+
+
+def test_avatar_upload_http_route(tmp_path, monkeypatch):
+    assets = tmp_path / "avatar"
+    monkeypatch.setattr(avatar, "AVATAR_ASSETS", assets)
+    monkeypatch.delenv("AVATAR_MODEL", raising=False)
+
+    def post(port, query, body):
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        try:
+            connection.request(
+                "POST",
+                f"/avatar-upload?{query}",
+                body=body,
+                headers={"Content-Type": "application/octet-stream"},
+            )
+            response = connection.getresponse()
+            payload = json.loads(response.read().decode("utf-8"))
+            return response.status, payload
+        finally:
+            connection.close()
+
+    with _server() as (_, port):
+        status, payload = post(port, "name=hero.vrm", b"glTF-hero-bytes")
+        assert status == 200 and payload["ok"] is True
+        assert payload["name"] == "hero.vrm"
+        assert payload["config"]["name"] == "hero.vrm"
+        assert (assets / "hero.vrm").read_bytes() == b"glTF-hero-bytes"
+
+        status, headers, body = _get(port, "/avatar-assets/hero.vrm")
+        assert status == 200 and body == b"glTF-hero-bytes"
+        status, _, body = _get(port, "/avatar-config")
+        assert [item["name"] for item in json.loads(body)["models"]] == ["hero.vrm"]
+
+        # Duplicate -> 409; overwrite=1 replaces; bad requests -> 400.
+        status, payload = post(port, "name=hero.vrm", b"glTF-2")
+        assert status == 409 and payload["code"] == "exists"
+        status, payload = post(port, "name=hero.vrm&overwrite=1", b"glTF-2")
+        assert status == 200 and payload["ok"] is True
+        assert (assets / "hero.vrm").read_bytes() == b"glTF-2"
+
+        status, payload = post(port, "name=..%2Fevil.vrm", b"glTF-x")
+        assert status == 400 and payload["code"] == "bad_name"
+        status, payload = post(port, "name=notes.txt", b"glTF-x")
+        assert status == 400 and payload["code"] == "bad_type"
+        status, payload = post(port, "name=fake.vrm", b"nope")
+        assert status == 400 and payload["code"] == "bad_data"
+        status, payload = post(port, "name=empty.vrm", b"")
+        assert status == 400 and payload["code"] == "empty"
+        assert not (tmp_path / "evil.vrm").exists()
+
+
 # --- HTTP: /avatar/ static viewer ------------------------------------------
 
 
@@ -278,6 +400,18 @@ def test_session_robot_hooks_drive_avatar_state():
     session._robot_finished()
     assert avatar_state.snapshot()["mode"] == "idle"
 
+    # Mood tag from the LLM reply drives the avatar expression; a new turn
+    # resets it to neutral.
+    session._robot_mood("happy")
+    assert avatar_state.snapshot()["emotion"] == "happy"
+    session._robot_started()
+    assert avatar_state.snapshot()["emotion"] == "neutral"
+    session._robot_finished()
+    session._robot_mood("surprised")
+    assert avatar_state.snapshot()["emotion"] == "surprised"
+    session._ptt_press(None, "Robot")
+    assert avatar_state.snapshot()["emotion"] == "neutral"
+
     session.clear_robot_history()
     snap = avatar_state.snapshot()
     assert snap["text"] == "" and snap["heard"] == ""
@@ -290,8 +424,10 @@ def test_session_non_robots_modes_do_not_touch_avatar_state():
     session.add_line("[01:02:03] MY: မင်္ဂလာပါ")
     session._robot_started()
     session._robot_finished()
+    session._robot_mood("angry")
     snap = avatar_state.snapshot()
     assert snap["mode"] == "idle"
+    assert snap["emotion"] == "neutral"
     assert snap["text"] == "" and snap["heard"] == ""
 
 

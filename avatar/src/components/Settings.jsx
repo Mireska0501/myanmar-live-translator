@@ -1,0 +1,54 @@
+import { useState } from "react";
+import { useAvatarStore } from "../store.js";
+import ModelPicker from "./ModelPicker.jsx";
+
+// Top-right ⚙️ settings panel:
+//   💬 subtitles – AI reply caption bar + heard pill (OFF by default);
+//   🎭 avatar model – pick a `.cache/avatar/*.vrm` model or upload a new one.
+// Both choices are saved in localStorage.
+export default function Settings({ config, onConfig }) {
+  const [open, setOpen] = useState(false);
+  const subtitles = useAvatarStore((state) => state.settings.subtitles);
+  const setSetting = useAvatarStore((state) => state.setSetting);
+  return (
+    <div className="settings-wrap">
+      <button
+        type="button"
+        className={`settings-btn${open ? " open" : ""}`}
+        onClick={() => setOpen((value) => !value)}
+        aria-label="Settings"
+        aria-expanded={open}
+        title="Settings / ဆက်တင်"
+      >
+        ⚙️
+      </button>
+      {open ? (
+        <div className="settings-panel" role="dialog" aria-label="Settings">
+          <div className="settings-title">ဆက်တင် · Settings</div>
+          <div className="settings-row">
+            <span className="settings-label">
+              💬 စာတန်း
+              <small>Show subtitles</small>
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={subtitles}
+              aria-label="Show subtitles"
+              className={`switch${subtitles ? " on" : ""}`}
+              onClick={() => setSetting("subtitles", !subtitles)}
+            >
+              <span className="switch-knob" />
+            </button>
+          </div>
+          <div className="settings-divider" />
+          <div className="settings-label">
+            🎭 Avatar model
+            <small>cache/avatar/*.vrm — ရွေး / အသစ်ထည့်</small>
+          </div>
+          <ModelPicker config={config} onConfig={onConfig} />
+        </div>
+      ) : null}
+    </div>
+  );
+}

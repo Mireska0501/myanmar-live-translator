@@ -11,7 +11,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote
 
 from . import avatar, metrics
 from .tts import HowardSpeaker, SAMPLE_RATE
@@ -358,8 +358,11 @@ class StreamHandler(BaseHTTPRequestHandler):
         return
 
     def do_POST(self) -> None:
-        """Receive client-side audio backlog drop reports from the LAN page."""
-        path = self.path.split("?", 1)[0]
+        """Receive client-side audio backlog drop reports + VRM model uploads."""
+        path, _, query = self.path.partition("?")
+        if path == "/avatar-upload":
+            self._avatar_upload(query)
+            return
         length = 0
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -372,6 +375,52 @@ class StreamHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", "0")
         self.end_headers()
 
+    def _avatar_upload(self, query: str) -> None:
+        """POST /avatar-upload?name=<file.vrm>[&overwrite=1] — raw VRM body."""
+        params = parse_qs(query)
+        name = (params.get("name") or [""])[0]
+        overwrite = (params.get("overwrite") or ["0"])[0].lower() in {"1", "true", "yes"}
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            length = 0
+        if length <= 0:
+            self._json_status(
+                400,
+                {"ok": False, "code": "empty", "error": "ဖိုင် ဗလာဖြစ်နေပါတယ်"},
+            )
+            return
+        if length > avatar.AVATAR_UPLOAD_MAX_BYTES:
+            limit_mb = avatar.AVATAR_UPLOAD_MAX_BYTES // (1024 * 1024)
+            self.close_connection = True
+            self._json_status(
+                413,
+                {
+                    "ok": False,
+                    "code": "too_large",
+                    "error": f"ဖိုင်ကြီးလွန်းပါတယ် — {limit_mb} MB အောက်ပဲ ရပါတယ်",
+                },
+            )
+            return
+        data = self.rfile.read(length)
+        try:
+            model = avatar.add_avatar_model(name, data, overwrite=overwrite)
+        except avatar.AvatarUploadError as exc:
+            status = {
+                "bad_name": 400,
+                "bad_type": 400,
+                "bad_data": 400,
+                "empty": 400,
+                "exists": 409,
+                "too_large": 413,
+                "write_failed": 500,
+            }.get(exc.code, 400)
+            self._json_status(
+                status, {"ok": False, "code": exc.code, "error": exc.message}
+            )
+            return
+        self._json({"ok": True, **model, "config": avatar.avatar_config()})
+
     def _html(self, body: str) -> None:
         encoded = body.encode("utf-8")
         self.send_response(200)
@@ -382,8 +431,11 @@ class StreamHandler(BaseHTTPRequestHandler):
         self.wfile.write(encoded)
 
     def _json(self, payload: dict[str, Any]) -> None:
+        self._json_status(200, payload)
+
+    def _json_status(self, status: int, payload: dict[str, Any]) -> None:
         encoded = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        self.send_response(200)
+        self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(encoded)))
         self.send_header("Cache-Control", "no-store")
