@@ -9,10 +9,54 @@ import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import Any
+from urllib.parse import unquote
 
-from . import metrics
+from . import avatar, metrics
 from .tts import HowardSpeaker, SAMPLE_RATE
+
+# Content types for the avatar viewer (``/avatar/...``) and its model files
+# (``/avatar-assets/...``).
+CONTENT_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".mjs": "text/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".webp": "image/webp",
+    ".ico": "image/x-icon",
+    ".wasm": "application/wasm",
+    ".map": "application/json; charset=utf-8",
+    ".txt": "text/plain; charset=utf-8",
+    ".woff2": "font/woff2",
+    ".vrm": "model/gltf-binary",
+    ".vrma": "model/gltf-binary",
+    ".glb": "model/gltf-binary",
+    ".gltf": "model/gltf+json",
+    ".bin": "application/octet-stream",
+    ".fbx": "application/octet-stream",
+}
+AVATAR_ASSET_SUFFIXES = frozenset(
+    {".vrm", ".vrma", ".glb", ".gltf", ".bin", ".fbx", ".png", ".jpg", ".jpeg", ".webp"}
+)
+
+AVATAR_NOT_BUILT_PAGE = """<!doctype html>
+<html lang="my"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>3D Avatar</title>
+<style>body{margin:0;background:#10151c;color:#e8eef6;font:16px/1.65 system-ui,"Myanmar Sans Pro",sans-serif;
+display:flex;align-items:center;justify-content:center;min-height:100vh;padding:24px;box-sizing:border-box}
+main{max-width:560px}h2{margin:0 0 12px}code{background:#1d2733;padding:2px 6px;border-radius:6px}
+pre{background:#1d2733;padding:12px 14px;border-radius:10px;overflow:auto}</style></head>
+<body><main><h2>🎭 3D Avatar viewer မတည်ဆောက်ရသေးပါ</h2>
+<p>Viewer ကို တစ်ခါတည်း build လုပ်ရန် (Node.js / npm လိုတယ်):</p>
+<pre>cd avatar &amp;&amp; npm install &amp;&amp; npm run build</pre>
+<p>ပြီးရင် ဒီ page ကို refresh လုပ်ပါ (သို့) <code>./run.sh --gui</code> ကို ပြန်စပါ —
+run.sh က အလိုလို build လုပ်ပေးတယ်။</p></main></body></html>"""
 
 PAGE = """<!doctype html>
 <html lang="my">
@@ -346,6 +390,126 @@ class StreamHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(encoded)
 
+    def _not_found(self) -> None:
+        self.send_response(404)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _text(self, status: int, body: str) -> None:
+        encoded = body.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(encoded)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(encoded)
+
+    def _redirect(self, location: str) -> None:
+        self.send_response(302)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _send_file(self, base: Path, relative: str, cache: str) -> bool:
+        """Stream a file inside ``base`` (no traversal); False when missing."""
+        try:
+            root = base.resolve()
+            candidate = (root / relative).resolve()
+            candidate.relative_to(root)
+        except (OSError, ValueError):
+            return False
+        if not candidate.is_file():
+            return False
+        try:
+            size = candidate.stat().st_size
+            handle = candidate.open("rb")
+        except OSError:
+            return False
+        content_type = CONTENT_TYPES.get(
+            candidate.suffix.lower(), "application/octet-stream"
+        )
+        with handle:
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(size))
+            self.send_header("Cache-Control", cache)
+            self.end_headers()
+            try:
+                while True:
+                    chunk = handle.read(64 * 1024)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+            except (BrokenPipeError, ConnectionResetError, OSError):
+                pass
+        return True
+
+    def _avatar_static(self, relative: str) -> None:
+        """Built avatar viewer (Vite ``avatar/dist``) under ``/avatar/``."""
+        dist = avatar.AVATAR_DIST
+        if not (dist / "index.html").is_file():
+            self._text(503, AVATAR_NOT_BUILT_PAGE)
+            return
+        relative = unquote(relative) or "index.html"
+        if relative == "index.html":
+            cache = "no-cache"
+        elif relative.startswith("assets/"):
+            cache = "public, max-age=31536000, immutable"
+        else:
+            cache = "no-cache"
+        if not self._send_file(dist, relative, cache):
+            self._not_found()
+
+    def _avatar_asset(self, relative: str) -> None:
+        """User-supplied VRM models / assets from ``.cache/avatar``."""
+        name = unquote(relative)
+        suffix = Path(name).suffix.lower()
+        if (
+            suffix not in AVATAR_ASSET_SUFFIXES
+            or "/" in name
+            or "\\" in name
+            or name in {"", ".", ".."}
+        ):
+            self._not_found()
+            return
+        if not self._send_file(avatar.AVATAR_ASSETS, name, "no-cache"):
+            self._not_found()
+
+    def _events(self) -> None:
+        """Server-sent events: the avatar state, pushed on every change."""
+        subscriber = avatar.avatar_state.subscribe()
+        self.close_connection = True
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        last_write = time.monotonic()
+
+        def send(payload: dict[str, Any]) -> None:
+            nonlocal last_write
+            data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            self.wfile.write(b"data: " + data + b"\n\n")
+            self.wfile.flush()
+            last_write = time.monotonic()
+
+        try:
+            send(avatar.avatar_state.snapshot())
+            while not self.hub.closed:
+                try:
+                    state = subscriber.get(timeout=1.0)
+                except queue.Empty:
+                    if time.monotonic() - last_write >= 15.0:
+                        self.wfile.write(b": ping\n\n")
+                        self.wfile.flush()
+                        last_write = time.monotonic()
+                    continue
+                send(state)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            avatar.avatar_state.unsubscribe(subscriber)
+
     def do_GET(self) -> None:
         path = self.path.split("?", 1)[0]
         if path in {"/", "/index.html"}:
@@ -361,9 +525,22 @@ class StreamHandler(BaseHTTPRequestHandler):
         if path == "/stream":
             self._stream()
             return
-        self.send_response(404)
-        self.send_header("Content-Length", "0")
-        self.end_headers()
+        if path == "/avatar":
+            self._redirect("/avatar/")
+            return
+        if path.startswith("/avatar/"):
+            self._avatar_static(path[len("/avatar/") :])
+            return
+        if path == "/avatar-config":
+            self._json(avatar.avatar_config())
+            return
+        if path.startswith("/avatar-assets/"):
+            self._avatar_asset(path[len("/avatar-assets/") :])
+            return
+        if path == "/events":
+            self._events()
+            return
+        self._not_found()
 
     def _pcm_stream(self) -> None:
         """Low-latency path: raw s16le PCM for the browser's Web Audio queue."""

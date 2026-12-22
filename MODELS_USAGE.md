@@ -37,7 +37,13 @@ Model တစ်ခုချင်းစီရဲ့ Hugging Face link (source) �
 | [`mlx-community/Kokoro-82M-4bit`](https://huggingface.co/mlx-community/Kokoro-82M-4bit) + [`hexgrad/Kokoro-82M`](https://huggingface.co/hexgrad/Kokoro-82M) `voices/am_liam.safetensors` | **MY→EN default TTS** (CLI + GUI); Customize — English output default | `kokoro.py` : `KokoroSpeaker`, `KokoroStreamSpeaker` (PCM adapter) | MLX (Apple GPU), 24 kHz, `misaki` / `espeakng` / `spacy en_core_web_sm` phonemizer | GUI `kokoro` · `KOKORO_MODEL` | `../.cache/models/kokoro-82m` | ~283 MB · Apache-2.0 |
 | [`YeeNyunn/nara-mini-v1`](https://huggingface.co/YeeNyunn/nara-mini-v1) (voice `shoon` တစ်မျိုးတည်း) | TTS option (မြန်မာ + English); Customize / Both / MY→EN option; Both EN→MY default TTS | `nara.py` : `NaraSpeaker`, `NaraStreamSpeaker` | ONNX Runtime CPU, 24 kHz, English G2P (`misaki`/espeak) | GUI `nara` · `NARA_MODEL` | `../.cache/models/nara-mini-v1` | ~190 MB (shoon only) · Apache-2.0 |
 
-### ၁.၄ Model မဟုတ်တဲ့ အထောက်အကူ component များ
+### ၁.၄ LLM (Ollama) — ၁ (ပြင်ပ — ဒီ repo က မဒေါင်းဘူး)
+
+| Model | ဘယ်မှာ သုံးသလဲ | Code (file : class) | Runtime / Device | GUI id · Env | Disk path | အရွယ် · License |
+|---|---|---|---|---|---|---|
+| Ollama chat model — default `bonsai-2:4b` (သို့ အခြား Ollama model မဆို; `think=false`) | **🤖 My Robots mode** ရဲ့ အလယ်က LLM (MY→EN ဘာသာပြန်ပြီးသား English ကို ဖြေပြီး EN→MY ပြန်ဘာသာပြန်) | `ollama_client.py` : `OllamaClient.chat()` (`POST {url}/api/chat`, `think:false`, `stream:false`) · `robots.py` : `RobotTranslator` | Ollama server (default local `http://127.0.0.1:11434`, LAN လည်း ရ) — user ကိုယ်တိုင် `ollama pull` လုပ်ထားရမယ် | GUI `robots_model` · `.cache/robots_models.json` | Ollama ရဲ့ ကိုယ်ပိုင် storage (`.cache/` ထဲ မဟုတ်) | model ပေါ်မူတည် (ဥပမာ 4B ~2–3 GB) · Ollama / model ရဲ့ license |
+
+### ၁.၅ Model မဟုတ်တဲ့ အထောက်အကူ component များ
 
 | Component | ဘာလုပ်သလဲ | ဘယ်မှာ |
 |---|---|---|
@@ -46,7 +52,10 @@ Model တစ်ခုချင်းစီရဲ့ Hugging Face link (source) �
 | `misaki`, `num2words`, `spacy` (`en_core_web_sm`), `phonemizer-fork`, `espeakng-loader` | Kokoro / Nara English G2P (text → phoneme) | `kokoro.py`, `nara.py` |
 | `ffmpeg` | audio file decode (WAV source / test) | `capture.py`, tests |
 | AppKit helpers (`tools/SubtitleWindow.swift`, `tools/PTTWindow.swift`) | floating subtitle window, push-to-talk overlay — AI မဟုတ် | `ui.py` |
+| `@pixiv/three-vrm` + `three` + `@react-three/fiber` (npm, `avatar/` Vite app) | 🎭 3D Avatar viewer — VRM model တင်၊ ပါးစပ် lip-sync (TTS `/pcm` audio level → viseme)၊ မျက်တောင်ခတ် / အသက်ရှူ / state pose / emotion expression — AI မဟုတ် (rule-based) | `avatar/src/components/Avatar.jsx`, `avatar/src/lipSync.js`, built → `avatar/dist/` (gitignored), served at `/avatar/` by `web.py` |
+| `.cache/avatar/*.vrm` (user-supplied VRM model) | Avatar viewer ရဲ့ 3D model — repo ထဲ မပါ | `avatar.py` (`AVATAR_ASSETS`, `avatar_config()`), `/avatar-assets/<file>` route |
 | `mlx`, `mlx-audio`, `mlx_qwen3_asr`, `torch` (MPS), `onnxruntime` | model runtime | parent `.venv` |
+| `Ollama` server (ပြင်ပ app) | My Robots ရဲ့ LLM ကို HTTP (`/api/chat`, `/api/tags`) နဲ့ ခေါ် | `ollama_client.py` |
 
 > `Qwen3-ForcedAligner-0.6B` က ဒီ project မှာ **မသုံးဘူး** (အဟောင်း ymdub
 > အတွက်ပဲ)။ `--no-asr` / `--english-only` / `--no-window` တို့ဖြင့်
@@ -114,6 +123,42 @@ Mic (သို့) system audio
   default တွေ ရွေးထားတာ)။ Selection တွေကို `.cache/both_models.json` မှာ
   save လုပ်တယ်။
 
+### ၂.၅ 🤖 My Robots (`robots`) — မြန်မာပြော → Ollama LLM → မြန်မာအသံ
+
+```
+PTT (mic) သို့ Write-to-talk (typed)
+  → ASR (မြန်မာ): freococo (default) | Raj-0.6B | Nara SAR
+  → Translator MY→EN: voxnexus (default) | myanmar | mytranslation
+  → Ollama LLM: POST {url}/api/chat — model (default bonsai-2:4b), think=false
+        system message = System prompt (အခြေခံ) + 🎭 Role-play (ရွေးထားရင်)
+        [ollama_client.py: OllamaClient.chat · robots.py: compose_system_prompt]
+  → Translator EN→MY: voxnexus (default) | myanmar | mytranslation
+        (LLM အဖြေမှာ မြန်မာစာသား ပါပြီးသားဆိုရင် ကျော်)
+  → မြန်မာ TTS: howard (default) | nara — Audio output ခြစ်ထားမှ
+  → boxes ၃ ခု (မြန်မာ / Robot EN / Robot မြန်မာ) + stream / speakers / virtual mic
+```
+
+- Translator နှစ်ခုကို သီးခြားစီ ရွေးတယ် — အမျိုးအစား တူတူ သို့မဟုတ် မတူတာ ရတယ်။
+- Write window ရဲ့ `✓ ဘာသာပြန်` OFF ဆိုရင် ရိုက်တဲ့စာသားကို MY→EN
+  translator မဖြတ်ဘဲ LLM ဆီ တိုက်ရိုက်ပို့တယ် (`RobotTranslator.translate_raw`)။
+- Ollama model ကို ဒီ repo က မဒေါင်းဘူး — user ကိုယ်တိုင် `ollama pull <model>`
+  လုပ်ထားရမယ်။
+- **System prompt + 🎭 Role-play**: `system` message ကို `compose_system_prompt(prompt, roleplay)`
+  နဲ့ ဖွဲ့တယ် — အခြေခံ prompt နောက်မှာ role-play စာသား (ရွေးထားရင်) ပေါင်းထည့်ပြီး
+  Start တိုင်း/အလှည့်တိုင်း ပို့တယ်; နှစ်ခုလုံး `.cache/robots_models.json` (`prompt`,
+  `roleplay`) မှာ auto-save ဖြစ်တယ်။
+- **🎭 3D Avatar viewer** (model မပါ — rule-based): My Robots session စတိုင်း
+  `avatar_state` (`avatar.py`) ကို `mode` (idle/listening/thinking/speaking)၊
+  `heard` (ကိုယ်ပြောတာ) နဲ့ `text` (Robot မြန်မာအဖြေ) ဖြင့် update လုပ်တယ်;
+  `web.py` ရဲ့ `/events` SSE က အဲဒါကို viewer ဆီ push တယ်။ Viewer က
+  `/pcm` (TTS output stream — အသံကို ကိုယ်တိုင်မထုတ်ဘဲ level ပဲ တွက်) ကို
+  နားထောင်ပြီး 40 ms RMS frames → mouth viseme ၅ မျိုး (`aa/ih/ee/oh/ou`)
+  နဲ့ ပါးစပ်ဖွင့်ပိတ်၊ blink၊ breathing၊ state pose (idle/listening/
+  thinking/speaking)၊ emotion expression (`happy/sad/angry/surprised/
+  relaxed` — preset ရှိပြီး LLM tool calling / mood tag နဲ့ ချိတ်တာ
+  နောက်အဆင့်) တို့ကို လုပ်တယ်။ VRM 0.x နဲ့ 1.0 နှစ်မျိုးလုံး ရ။ Model
+  ကို `<workspace>/.cache/avatar/default.vrm` (သို့ `.vrm` တခြား) ထည့်ပါ။
+
 ## ၃။ Default များ — အနှစ်ချုပ်
 
 | နေရာ | ASR | Translator | TTS |
@@ -124,6 +169,7 @@ Mic (သို့) system audio
 | GUI MY→EN | `.cache/custom_models.json` (လက်ရှိ `raj`) | လက်ရှိ `myanmar` | လက်ရှိ `kokoro` |
 | Both EN→MY | Qwen3-ASR-0.6B | MyTranslation-300M-Base | Nara Mini v1 |
 | Both MY→EN | freococo/myanmar_asr | MyanmarTranslator-210M-Pro | Kokoro-82M |
+| My Robots | freococo/myanmar_asr | MY→EN: VoxNexus-MT-0.6B · LLM: Ollama `bonsai-2:4b` (`think=false`) · EN→MY: VoxNexus-MT-0.6B | Howard-0.6B |
 
 `make_my_asr()` default ကို ပြောင်းချင်ရင် `my_asr.py` ရဲ့
 `os.environ.get("MY_ASR", "frecoco")` ကို၊ `make_my_translator()` default ကို
@@ -161,6 +207,7 @@ Mic (သို့) system audio
 | `NARA_MODEL` | `../.cache/models/nara-mini-v1` |
 | `MY_ASR` | `frecoco` (သို့ `raj`, `nara_sar`) |
 | `MY_TRANSLATOR` | `voxnexus` (သို့ `myanmar`, `mytranslation`) |
+| `robots_models.json` / `robots_routing.json` (`.cache/`) | My Robots ရွေးချယ်မှု — URL/model/prompt/memory ပါ (env var မဟုတ်) |
 
 Model ဖိုင်တွေ ဒေါင်းလုဒ်လုပ်နည်း အသေးစိတ်ကို `MODELS.md` §၃ (runbook)
 နဲ့ §၄ (env overrides) မှာ ကြည့်ပါ။ ဒီ project ရဲ့ ဖိုင်တည်နေရာ / code
@@ -187,6 +234,7 @@ Model ဖိုင်တွေ ဒေါင်းလုဒ်လုပ်နည�
 | Nara Mini v1 (`YeeNyunn/nara-mini-v1`) | Apache-2.0 | ✅ |
 | **VoxNexus-MT-0.6B-GGUF** (`voxnexusai`, gated) | **VoxNexus Community License 1.0 + Gemma Terms of Use** | ⚠️ **မရ** — weight ပြန်ဖြန့်ခြင်း မလုပ်ရ; HF ကနေ license လက်ခံပြီး download လုပ်သုံးရုံပဲ |
 | `voxnexus-mt.cpp` engine (GitHub) | MIT | ✅ |
+| Ollama + Ollama model (default `bonsai-2:4b` စသည်) | Ollama app — [ollama.com](https://ollama.com) license; model တစ်ခုချင်းရဲ့ license ကို `ollama show <model>` / model page မှာ စစ်ပါ | ⚠️ ဒီ repo ထဲ မပါဘူး — user ကိုယ်တိုင် `ollama pull` လုပ်တယ်; model ရဲ့ license အတိုင်း သုံးရမယ် |
 | `mlx`, `mlx-audio`, `mlx_qwen3_asr`, `torch`, `onnxruntime`, `gradio`, `pyidaungsu`, `misaki`, `spacy`, `ffmpeg`, `BlackHole` | သီးခြား open-source / third-party licenses | — |
 
 > License တွေကို Hugging Face API ကနေ 2026-12-19 မှာ စစ်ထားတယ်။ Model

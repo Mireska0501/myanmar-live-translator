@@ -46,6 +46,11 @@ through your speakers, a virtual microphone, or a LAN browser stream.
 - **Work / information** — follow English lectures, webinars and meetings
   with Burmese subtitles; listen to Burmese news / YouTube in English
   (MY→EN); interview notes (with consent).
+- **Talking to a local AI in Burmese (🤖 My Robots)** — hold push-to-talk (or
+  type in Write-to-talk) and speak Burmese to an Ollama model (e.g.
+  `bonsai-2:4b`, no think mode); the robot's English answer is translated to
+  Burmese and spoken aloud — a Burmese voice assistant / practice partner
+  that runs on your own machine.
 - **Privacy / offline** — audio and text never leave the machine → safe for
   work, medical or legal conversations; runs without internet once models
   are downloaded; LAN stream (`:8765`) to a phone or other device.
@@ -65,6 +70,27 @@ through your speakers, a virtual microphone, or a LAN browser stream.
 - **Both Customize**: run EN→MY and MY→EN in parallel on one Mac (two text
   box pairs, two floating subtitle windows, per-leg `[en2my]`/`[my2en]`
   history tags).
+- **🤖 My Robots**: Burmese ASR → MY→EN translator → **Ollama LLM** (URL +
+  model configurable, `think=false`; the two translators can be the same or
+  different model types) → EN→MY translator → Burmese TTS. Talk via
+  Push-to-talk and/or Write-to-talk only — the mic is closed while the robot
+  answers (no echo); in the Write window `✓ ဘာသာပြန်` OFF sends the typed text
+  as-is straight to the LLM. **System prompt + 🎭 Role-play** text fields let
+  you define the robot's character/scenario (pre-written, auto-saved, combined
+  and sent to the LLM on every Start; edits apply from the next turn). While
+  the robot is busy, new input is ignored (v1). Three boxes show မြန်မာ input /
+  Robot English / Robot မြန်မာ; settings saved automatically.
+- **🎭 3D Avatar viewer (My Robots)**: while a My Robots session is running,
+  open `http://127.0.0.1:8765/avatar/` to see a VRM avatar that lip-syncs to
+  the robot's TTS audio (`/pcm`), blinks, breathes and switches idle /
+  listening / thinking / speaking poses, with heard-text and reply bubbles
+  pushed over SSE (`/events`). The viewer is a separate Vite app in `avatar/`
+  (React + three.js + `@pixiv/three-vrm`, built to `avatar/dist`, auto-built
+  by `run.sh` when npm is available) served by the same `:8765` server. Drop
+  your own model into `<workspace>/.cache/avatar/default.vrm` (or any `.vrm`
+  there; `?model=<name>` switches). The viewer never plays audio itself.
+  Hand motion and emotion states (via LLM tool calling / mood tag) are future
+  steps.
 - **Push-to-talk overlay** for MY→EN and Customize Models with a mic source
   (hold the top-right button to talk, release to translate immediately;
   opt-in via the Options checkbox, off by default; drag its top bar to move
@@ -81,8 +107,10 @@ through your speakers, a virtual microphone, or a LAN browser stream.
   queues, 12 s monologue cap — RAM/CPU stay bounded on silence/noise.
 - **One-command launcher**: `./start.sh` (GUI by default, CLI with flags),
   `--setup`, and `--install` for a short `live` command.
-- **260 tests** (`pytest`) covering VAD, dedup, translator, UI, TTS,
-  pipeline, web stream, GUI wiring, MY→EN pipeline, models, metrics, launcher.
+- **303 tests** (`pytest`) covering VAD, dedup, translator, UI, TTS,
+  pipeline, web stream, GUI wiring, MY→EN pipeline, models, metrics, launcher,
+  My Robots (Ollama client, robot chain, busy gating, role-play prompt) and
+  the avatar state/routes (`test_avatar.py`).
 
 ## Requirements
 
@@ -90,6 +118,13 @@ through your speakers, a virtual microphone, or a LAN browser stream.
 - ~6 GB free disk for models; Python 3.11+; `ffmpeg`; Xcode CLT (`swiftc`)
 - [BlackHole](https://existential.audio/blackhole/) 2ch (and 16ch for
   simultaneous system-audio input + virtual mic output)
+- Optional for **🤖 My Robots**: [Ollama](https://ollama.com) running on this
+  Mac or on the LAN (`ollama pull bonsai-2:4b` — or any chat model you pick
+  in the GUI)
+- Optional for the **🎭 3D Avatar viewer**: Node.js 20+ / `npm` (used by
+  `run.sh` to build `avatar/` into `avatar/dist`; not needed for anything else)
+- Optional for the avatar: a `.vrm` model file in
+  `<workspace>/.cache/avatar/` (e.g. `default.vrm`) — not shipped with the repo
 
 ## Quick start
 
@@ -126,6 +161,9 @@ rm -rf .pytest_tmp_check
 
 - Everything runs locally on your Mac; audio and text are not sent to any
   cloud service. Only model downloads use the network (Hugging Face).
+- **🤖 My Robots** sends the translated text to the Ollama URL you enter in
+  the GUI (default `http://127.0.0.1:11434`, local). If you point it at a
+  LAN/remote server, that server receives your conversation text.
 - The Gradio UI listens on `127.0.0.1:7860` (local only).
 - The optional LAN audio stream (`--web`, port 8765) has **no
   authentication** — enable it only on a trusted local network. See

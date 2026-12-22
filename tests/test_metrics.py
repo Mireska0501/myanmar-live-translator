@@ -130,7 +130,7 @@ def test_gui_exposes_diagnostics_panel():
     assert any("Diagnostics" in label for label in labels)
     assert any("Advanced diagnostics" in label for label in labels)
     timer = next(f for f in demo.fns.values() if f.fn.__name__ == "refresh")
-    assert len(timer.outputs) == 14
+    assert len(timer.outputs) == 17
 
 
 def test_advanced_panel_is_hidden_until_switch_is_on():

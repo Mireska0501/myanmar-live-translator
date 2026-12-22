@@ -16,3 +16,5 @@ raj-0.6b-gguf/
 *.pth
 .env
 .env.*
+avatar/node_modules/
+avatar/dist/

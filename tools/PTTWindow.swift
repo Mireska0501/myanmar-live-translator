@@ -88,10 +88,11 @@ final class KeyPanel: NSPanel {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTextFieldDelegate {
-    private enum PTTState { case idle, recording, busy }
+    private enum PTTState { case idle, recording, busy, robot }
 
     private var pttWindow: NSPanel?
     private var pttButton: PTTButton?
+    private var pttState: PTTState = .idle
     private var busyResetWork: DispatchWorkItem?
 
     private var writeWindow: KeyPanel?
@@ -121,6 +122,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     private var pttPositionPath: String? {
         let path = ProcessInfo.processInfo.environment["PTT_POSITION_FILE"] ?? ""
         return path.isEmpty ? nil : path
+    }
+    /// My Robots mode: also ignore presses during the short "busy" state
+    /// right after release (before Python reports the robot turn started).
+    private var lockBusy: Bool {
+        (ProcessInfo.processInfo.environment["PTT_LOCK_BUSY"] ?? "") == "1"
     }
     private var writePositionPath: String? {
         let path = ProcessInfo.processInfo.environment["WRITE_POSITION_FILE"] ?? ""
@@ -155,6 +161,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
                         self.setState(.idle)
                     case "busy":
                         self.setState(.busy)
+                    case "robot":
+                        // My Robots: stays busy until Python sends "idle"
+                        // (the LLM may take longer than the 2.5 s PTT reset).
+                        self.setState(.robot)
                     case "ok":
                         self.showWriteStatus("✓ ပို့ပြီး", color: .systemGreen, clearAfter: 1.8)
                     case "err":
@@ -490,6 +500,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     // MARK: - Push-to-talk button state
 
     private func pressed() {
+        // While the robot is answering (or a turn is being translated) the
+        // button ignores presses: the mic must stay closed (no echo).
+        if pttState == .robot || (lockBusy && pttState == .busy) { return }
         busyResetWork?.cancel()
         setState(.recording)
         print("down")
@@ -497,6 +510,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     }
 
     private func released() {
+        guard pttState == .recording else { return }
         print("up")
         fflush(stdout)
         setState(.busy)
@@ -506,6 +520,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
     }
 
     private func setState(_ state: PTTState) {
+        pttState = state
         guard let button = pttButton else { return }
         busyResetWork?.cancel()
         let font = NSFont(name: fontName, size: 15)
@@ -522,6 +537,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSTe
         case .busy:
             title = "⏳ ဘာသာပြန်နေတယ်…"
             background = NSColor(calibratedRed: 0.15, green: 0.33, blue: 0.56, alpha: 0.95)
+        case .robot:
+            title = "🤖 ဖြေနေတယ်… ခဏစောင့်ပါ"
+            background = NSColor(calibratedRed: 0.33, green: 0.24, blue: 0.55, alpha: 0.95)
         }
         button.layer?.backgroundColor = background.cgColor
         let paragraph = NSMutableParagraphStyle()

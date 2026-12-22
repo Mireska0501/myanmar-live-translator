@@ -154,6 +154,9 @@ class PTTOverlay:
         self.on_text = on_text
         self.mode = mode if mode in ("ptt", "write", "both") else "ptt"
         self.font = font
+        # My Robots mode sets this before start(): the helper also ignores
+        # presses during the short "busy" state right after release.
+        self.lock_busy = False
         self._process: subprocess.Popen[str] | None = None
         self._reader: threading.Thread | None = None
 
@@ -167,6 +170,8 @@ class PTTOverlay:
         environment = dict(os.environ)
         environment["SUBTITLE_FONT"] = self.font
         environment["PTT_MODE"] = self.mode
+        if self.lock_busy:
+            environment["PTT_LOCK_BUSY"] = "1"
         environment["PTT_POSITION_FILE"] = str(PTT_POSITION_PATH)
         environment["WRITE_POSITION_FILE"] = str(WRITE_POSITION_PATH)
         environment["WRITE_SETTINGS_FILE"] = str(WRITE_SETTINGS_PATH)

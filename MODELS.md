@@ -24,6 +24,14 @@ MY→EN အတွက် ထပ်လိုတဲ့ Python packages (parent venv
 
 > `Qwen3-ForcedAligner-0.6B` က ဒီ project မှာ **မသုံးဘူး** (ymdub ဟောင်းအတွက်ပဲ) — မဒေါင်းပါနဲ့။
 
+> **🤖 My Robots အတွက် (optional)** — Ollama server ကို user ကိုယ်တိုင်
+> တင်ထားရမယ် ([ollama.com](https://ollama.com)); model ကို
+> `ollama pull bonsai-2:4b` (သို့ ကြိုက်တဲ့ chat model) နဲ့ ဆွဲထားပါ။
+> Ollama model တွေက Ollama ရဲ့ ကိုယ်ပိုင် storage ထဲမှာ သိမ်းတယ် —
+> `../.cache/` ထဲ မဟုတ်ဘူး; GUI ရဲ့ **Ollama URL / Ollama model** မှာ
+> ရွေးထားတာ `.cache/robots_models.json` မှာ save ဖြစ်တယ်။ My Robots
+> မသုံးရင် Ollama မလိုဘူး။
+
 **လိုအပ်ချက်**: macOS 13.5+ Apple Silicon (arm64), RAM 16 GB အကြံပြု, disk လွတ် ~6 GB, Python 3.11+, `swiftc` (Xcode CLT), `git`, `ffmpeg` (Homebrew), Hugging Face account (gated VoxNexus အတွက်)။
 
 ## ၂။ Workspace ဖွဲ့စည်းပုံ (အတိအကျ လိုက်နာပါ)
@@ -164,7 +172,7 @@ ls -lh ../.cache/models/mlx/model.safetensors \
        ../third_party/voxnexus-mt.cpp/build/bin/voxnexus-mt-cli
 ls ../.cache/huggingface/hub/ | grep -i qwen3-asr
 
-# Test suite (260 pass ဖြစ်ရမယ်)
+# Test suite (303 pass ဖြစ်ရမယ်)
 env -i HOME="$HOME" \
   PATH="$PWD/../.venv/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
   LANG=en_US.UTF-8 PYTHONPATH="$PWD/src" \
@@ -213,6 +221,7 @@ CLI flag `--model`, `--vox-model`, `--vox-cli` နဲ့လည်း override �
 - **Disk/RAM** → EN→MY model စုစုပေါင်း ~3.3 GB + engine build ~255 MB + venv; MY→EN model စုစုပေါင်း ~1.7 GB (Raj 1.02 GB + Translator 424 MB + Kokoro 283 MB) — နှစ်ခုကို တစ်ပြိုင်တည်း မတင်ဘူး (direction အလိုက် သီးခြား)။ RAM 16 GB အကြံပြု (8 GB က Howard + ASR တွဲဖို့ တင်းကျပ်တယ်)။
 - **MY→EN: BlackHole ကနေ အသံ မထွက် / `PortAudio -9986`** → BlackHole 2ch ကို တစ် process ထဲမှာ input+output တွဲဖွင့်ရင် `-10863` တက်တယ် (capture ကို သီးခြား process/device နဲ့ စမ်းပါ)။ OutputStream ကို audio အကုန် write ပြီးမှ ပိတ်ရမယ် (`LocalSpeakerSink.close()` က pump thread ကို join() လုပ်တယ်)။
 - **MY→EN: System audio source သုံးချင်ရင်** → `brew install --cask blackhole-16ch` (admin password) နဲ့ BlackHole 16ch ထပ်တင်ပါ; input = BlackHole 2ch, output = BlackHole 16ch (device တစ်ခုတည်း input/output နှစ်ခုလုံး မရပါ)။
+- **My Robots: `⚠️ Ollama server ချိတ်ဆက်မရပါ` / `Ollama model ... မတွေ့ပါ`** → Ollama app run နေရမယ် (default `http://127.0.0.1:11434`, `ollama serve`), `ollama pull <model>` လုပ်ထားရမယ်; GUI ရဲ့ **🔄 စစ်ဆေး / မော်ဒယ်စာရင်း** နှိပ်ပြီး စစ်ပါ။
 
 ## ၆။ Repo မှာ ဘာတွေ မတင်ရ
 

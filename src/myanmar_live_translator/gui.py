@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from .asr import Transcriber
+from .avatar import avatar_state
 from .capture import (
     VIRTUAL_OUTPUT_KEYWORDS,
     SoundDeviceSource,
@@ -28,6 +29,13 @@ from .capture import (
 )
 from .cli import run as run_pipeline
 from . import metrics
+from .ollama_client import OllamaError, fetch_models as fetch_ollama_models, normalize_url
+from .robots import (
+    DEFAULT_MEMORY_TURNS as ROBOT_DEFAULT_MEMORY,
+    DEFAULT_MODEL as ROBOT_DEFAULT_MODEL,
+    DEFAULT_PROMPT as ROBOT_DEFAULT_PROMPT,
+    DEFAULT_URL as ROBOT_DEFAULT_URL,
+)
 from .translator import Translator
 from .tts import HowardSpeaker, LocalSpeakerSink, local_output_device
 from .ui import PTTOverlay, PTTOverlayError, SubtitleWindow, SubtitleWindowError
@@ -48,6 +56,34 @@ BOTH_DEFAULT_MODELS: dict[str, dict[str, str]] = {
     "my2en": {"asr": "frecoco", "translator": "myanmar", "tts": "kokoro"},
 }
 BOTH_DEFAULT_ROUTING: dict[str, str] = {
+    "mic": "default",
+    "speaker": "auto",
+    "virtual": "2",
+}
+# "My Robots": MY ASR -> MY→EN translator -> Ollama LLM -> EN→MY translator -> MY TTS.
+ROBOTS_MODELS_PATH = PROJECT_ROOT / ".cache/robots_models.json"
+ROBOTS_ROUTING_PATH = PROJECT_ROOT / ".cache/robots_routing.json"
+ROBOTS_ASR = frozenset({"frecoco", "raj", "nara_sar"})
+ROBOTS_TRANSLATORS = frozenset({"voxnexus", "myanmar", "mytranslation"})
+ROBOTS_TTS = frozenset({"howard", "nara"})
+ROBOTS_DEFAULT_MODELS: dict[str, Any] = {
+    "asr": "frecoco",
+    "translator_in": "voxnexus",
+    "translator_out": "voxnexus",
+    "tts": "howard",
+    "url": ROBOT_DEFAULT_URL,
+    "model": ROBOT_DEFAULT_MODEL,
+    "prompt": ROBOT_DEFAULT_PROMPT,
+    "roleplay": "",
+    "memory": ROBOT_DEFAULT_MEMORY,
+}
+ROBOTS_ROLEPLAY_MAX_CHARS = 4000
+ROBOTS_ROLEPLAY_PLACEHOLDER = (
+    "ဥပမာ — You are a patient English teacher in Yangon. After each answer, "
+    "ask me one short follow-up question. / You are a pirate captain who "
+    "speaks in playful pirate slang."
+)
+ROBOTS_DEFAULT_ROUTING: dict[str, str] = {
     "mic": "default",
     "speaker": "auto",
     "virtual": "2",
@@ -777,6 +813,159 @@ def save_both_routing(
     return result
 
 
+def resolve_robots_models(models: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Normalize a "My Robots" selection (ASR, two translators, LLM, TTS)."""
+    data = dict(models or {})
+    defaults = ROBOTS_DEFAULT_MODELS
+    asr = str(data.get("asr") or defaults["asr"]).strip().lower()
+    if asr not in ROBOTS_ASR:
+        asr = str(defaults["asr"])
+    translator_in = str(
+        data.get("translator_in") or defaults["translator_in"]
+    ).strip().lower()
+    if translator_in not in ROBOTS_TRANSLATORS:
+        translator_in = str(defaults["translator_in"])
+    translator_out = str(
+        data.get("translator_out") or defaults["translator_out"]
+    ).strip().lower()
+    if translator_out not in ROBOTS_TRANSLATORS:
+        translator_out = str(defaults["translator_out"])
+    tts = str(data.get("tts") or defaults["tts"]).strip().lower()
+    if tts not in ROBOTS_TTS:
+        tts = str(defaults["tts"])
+    url = normalize_url(data.get("url") or defaults["url"])
+    model = str(data.get("model") or "").strip() or str(defaults["model"])
+    prompt = str(data.get("prompt") or "").strip() or str(defaults["prompt"])
+    roleplay = str(data.get("roleplay") or "").strip()[:ROBOTS_ROLEPLAY_MAX_CHARS]
+    try:
+        memory = int(data.get("memory", defaults["memory"]))
+    except (TypeError, ValueError):
+        memory = int(defaults["memory"])
+    memory = max(0, min(20, memory))
+    return {
+        "asr": asr,
+        "translator_in": translator_in,
+        "translator_out": translator_out,
+        "tts": tts,
+        "url": url,
+        "model": model,
+        "prompt": prompt,
+        "roleplay": roleplay,
+        "memory": memory,
+    }
+
+
+def robots_model_choices() -> dict[str, list[tuple[str, str]]]:
+    """Dropdown choices for the My Robots pickers (MY ASR, translators, MY TTS)."""
+    return {
+        "asr": asr_choices_for("my"),
+        "translator": [
+            (label, value)
+            for label, value in TRANSLATOR_MODEL_CHOICES
+            if value in ROBOTS_TRANSLATORS
+        ],
+        "tts": [
+            (label, value)
+            for label, value in TTS_MODEL_CHOICES
+            if value in ROBOTS_TTS
+        ],
+    }
+
+
+def robots_note_markdown(models: dict[str, Any] | None = None) -> str:
+    """Live summary of the My Robots chain."""
+    resolved = resolve_robots_models(models)
+    name = lambda key: _MODEL_SHORT_NAMES.get(str(key), str(key))
+    roleplay = resolved["roleplay"]
+    if roleplay:
+        short = roleplay if len(roleplay) <= 120 else roleplay[:117] + "…"
+        role_line = f"🎭 Role-play: {short}"
+    else:
+        role_line = "🎭 Role-play — မထည့်ထားပါ (System prompt ပဲ သုံးမယ်)"
+    return (
+        "**🤖 My Robots — PTT / Write-to-talk နဲ့ပဲ ပြောပါ (echo မဝင်အောင် mic ကို ခလုတ်နဲ့ပဲ ဖွင့်တယ်):**\n"
+        f"- 🎤 `{name(resolved['asr'])}` → `{name(resolved['translator_in'])}` (MY→EN) → "
+        f"🤖 Ollama `{resolved['model']}` @ `{resolved['url']}` (think=false) → "
+        f"`{name(resolved['translator_out'])}` (EN→MY) → `{name(resolved['tts'])}`\n"
+        f"- {role_line} · ✅ Start တိုင်း System prompt + Role-play ကို LLM ဆီ ပို့မယ် (auto-save)\n"
+        "- ကိုယ်ပြောတာ → Robot English ဖြေချက် → မြန်မာဘာသာပြန် (TTS ဖတ်မယ်)။ "
+        "Robot ဖြေနေချိန် PTT / Write-to-talk ကနေ ထပ်ပို့တာ ignore ဖြစ်မယ်။\n"
+        "- Write window ရဲ့ **✓ ဘာသာပြန်** = ဘာသာပြန်ပြီး LLM ဆီပို့ · "
+        "**✗ ဘာသာပြန်** = ရိုက်တဲ့စာသားအတိုင်း LLM ဆီ တိုက်ရိုက်ပို့ (MY→EN translator မဖြတ်)။\n"
+        "- 🔇 အသံမထွက်စေချင်ရင် Audio output အကုန် မခြစ်ပါနဲ့ (စာသားပဲ ပြမယ်)။"
+    )
+
+
+def load_robots_models(path: Path | None = None) -> dict[str, Any]:
+    """Last My Robots selection saved by the GUI (defaults when absent)."""
+    target = Path(path) if path is not None else ROBOTS_MODELS_PATH
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    return resolve_robots_models(data)
+
+
+def save_robots_models(
+    models: dict[str, Any] | None, path: Path | None = None
+) -> dict[str, Any]:
+    """Persist the My Robots selection (best effort; never raises)."""
+    resolved = resolve_robots_models(models)
+    target = Path(path) if path is not None else ROBOTS_MODELS_PATH
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(target.suffix + ".tmp")
+        tmp.write_text(
+            json.dumps(resolved, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        os.replace(tmp, target)
+    except OSError:
+        pass
+    return resolved
+
+
+def load_robots_routing(path: Path | None = None) -> dict[str, str]:
+    """Last My Robots mic/speaker/virtual device selection."""
+    target = Path(path) if path is not None else ROBOTS_ROUTING_PATH
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    result = dict(ROBOTS_DEFAULT_ROUTING)
+    for key in ("mic", "speaker", "virtual"):
+        value = data.get(key)
+        if value not in (None, ""):
+            result[key] = str(value)
+    return result
+
+
+def save_robots_routing(
+    settings: dict[str, Any] | None, path: Path | None = None
+) -> dict[str, str]:
+    """Persist the My Robots device routing (best effort; never raises)."""
+    data = dict(settings or {})
+    result = dict(ROBOTS_DEFAULT_ROUTING)
+    for key in ("mic", "speaker", "virtual"):
+        value = data.get(key)
+        if value not in (None, ""):
+            result[key] = str(value)
+    target = Path(path) if path is not None else ROBOTS_ROUTING_PATH
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_suffix(target.suffix + ".tmp")
+        tmp.write_text(
+            json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        os.replace(tmp, target)
+    except OSError:
+        pass
+    return result
+
+
 def custom_selection(
     source: str | None,
     target: str | None,
@@ -1066,6 +1255,15 @@ class Session:
         self._write_enabled = False
         # Queue the running pipeline reads typed text from (per active leg).
         self._typed_queue: Any | None = None
+        # My Robots mode: the mic is gated by the PTT / Write-to-talk overlay
+        # and every new turn is ignored while the robot is answering (echo).
+        self._robots = False
+        self._robot_busy = False
+        self._robot_translator: Any | None = None
+        self._robot_wait_status = ""
+        self.robot_user = ""
+        self.robot_en = ""
+        self.robot_my = ""
 
     def running(self) -> bool:
         return self.thread is not None and self.thread.is_alive()
@@ -1091,6 +1289,9 @@ class Session:
                 "both_my_out": self.both_my_out,
                 "both_my_src": self.both_my_src,
                 "both_en_out": self.both_en_out,
+                "robot_user": self.robot_user,
+                "robot_en": self.robot_en,
+                "robot_my": self.robot_my,
             }
 
     def _leg_emit(self, leg: str | None) -> Any:
@@ -1126,18 +1327,25 @@ class Session:
             self.status = status
 
     def _ptt_press(self, leg: str | None, label: str) -> None:
+        if self._robots and self._robot_busy:
+            # The robot is still answering: ignore the press (no echo, v1).
+            return
         self._ptt_gate.set()
+        if self._robots:
+            avatar_state.update(mode="listening")
         self.set_leg_status(leg, f"● ဖမ်းနေတယ် — {label}")
 
     def _ptt_release(self, leg: str | None, label: str) -> None:
         self._ptt_gate.clear()
+        if self._robots:
+            avatar_state.update(mode="thinking")
         waiting = f"🎤 PTT — ဖိထားပြီး ပြောပါ · {label}"
         if not self.running():
             return
         self.set_leg_status(leg, f"⏳ ဘာသာပြန်နေတယ် — {label}")
 
         def back_to_wait() -> None:
-            if self.running() and not self._ptt_gate.is_set():
+            if self.running() and not self._ptt_gate.is_set() and not self._robot_busy:
                 self.set_leg_status(leg, waiting)
 
         timer = threading.Timer(3.0, back_to_wait)
@@ -1154,6 +1362,9 @@ class Session:
         cleaned = " ".join(str(text or "").split())
         if not cleaned:
             return False
+        if self._robots and self._robot_busy:
+            # Robots mode: typed text is ignored while the robot answers.
+            return False
         typed_queue = self._typed_queue
         if typed_queue is None:
             return False
@@ -1169,6 +1380,8 @@ class Session:
                 typed_queue.put_nowait((cleaned, bool(translate)))
             except queue.Full:
                 return False
+        if self._robots:
+            avatar_state.update(mode="thinking", heard=cleaned)
         return True
 
     def _write_submit(
@@ -1182,7 +1395,7 @@ class Session:
         self.set_leg_status(leg, f"⏳ ဘာသာပြန်နေတယ် — {label}")
 
         def back_to_wait() -> None:
-            if self.running():
+            if self.running() and not self._robot_busy:
                 self.set_leg_status(leg, waiting)
 
         timer = threading.Timer(3.0, back_to_wait)
@@ -1190,10 +1403,89 @@ class Session:
         timer.start()
         return True
 
+    def robot_busy(self) -> bool:
+        return self._robots and self._robot_busy
+
+    def _robot_started(self) -> None:
+        """Worker thread: a robot turn (translate → LLM → translate → TTS) began."""
+        with self.lock:
+            self._robot_busy = True
+            self.robot_en = ""
+            self.robot_my = ""
+        avatar_state.update(mode="thinking")
+        overlay = self._ptt_overlay
+        if overlay is not None:
+            try:
+                overlay.set_state("robot")
+            except Exception:
+                pass
+        self.set_status("🤖 ဖြေနေတယ် — ခဏစောင့်ပါ …")
+
+    def _robot_finished(self) -> None:
+        """Worker thread: the robot reply is done — listen again."""
+        with self.lock:
+            self._robot_busy = False
+        avatar_state.update(mode="idle")
+        overlay = self._ptt_overlay
+        if overlay is not None:
+            try:
+                overlay.set_state("idle")
+            except Exception:
+                pass
+        if not self.stop_event.is_set():
+            waiting = self._robot_wait_status
+            if waiting:
+                self.set_status(waiting)
+
+    def clear_robot_history(self) -> None:
+        """🧹 button: clear the history and the three robot boxes."""
+        with self.lock:
+            self.lines.clear()
+            self.robot_user = ""
+            self.robot_en = ""
+            self.robot_my = ""
+        avatar_state.update(text="", heard="")
+        translator = self._robot_translator
+        reset = getattr(translator, "reset", None)
+        if callable(reset):
+            try:
+                reset()
+            except Exception:
+                pass
+
+    def update_robot_prompt(self, prompt: str, roleplay: str = "") -> None:
+        """Apply an edited System prompt / Role-play to the running robot.
+
+        The next robot turn uses the new text (no restart needed); when no
+        session is running this is a no-op.
+        """
+        translator = self._robot_translator
+        setter = getattr(translator, "set_prompt", None)
+        if callable(setter):
+            try:
+                setter(prompt, roleplay)
+            except Exception:
+                pass
+
     def add_line(self, line: str) -> None:
         leg = getattr(self._tls, "leg", None) if self._both else None
         with self.lock:
             self.lines.append(f"[{leg}] {line}" if leg else line)
+            if self._robots:
+                match = LINE_PATTERN.match(line)
+                if not match:
+                    return
+                code = match.group(1).lower()
+                text = match.group(2)
+                if code == "robot-en":
+                    self.robot_en = text
+                elif code == "robot-my":
+                    self.robot_my = text
+                    avatar_state.update(text=text)
+                elif code == "my":
+                    self.robot_user = text
+                    avatar_state.update(heard=text)
+                return
             if self.custom:
                 match = LINE_PATTERN.match(line)
                 if not match:
@@ -1245,6 +1537,9 @@ class Session:
         """Live (not yet finalized) transcript while the user speaks."""
         leg = getattr(self._tls, "leg", None) if self._both else None
         with self.lock:
+            if self._robots:
+                self.robot_user = text
+                return
             if self.direction == "both":
                 # EN→MY hears English, MY→EN hears Burmese: keep each leg's
                 # partial in its own box so they do not overwrite each other.
@@ -1290,21 +1585,34 @@ class Session:
             speaker_device = None
         models = dict(models or {})
         custom = direction == "custom"
+        robots = direction == "robots"
         if custom:
             models = resolve_custom_models(models)
             translate = models["translator"] != "off"
             english_only = not translate
-        effective = effective_direction(direction, models.get("asr"))
+        if robots:
+            # My Robots always runs on the microphone, always translates, and
+            # always gates the mic through the PTT / Write-to-talk overlay.
+            models = resolve_robots_models(models)
+            source_kind = "mic"
+            translate = True
+            english_only = False
+        effective = (
+            "my2en" if robots else effective_direction(direction, models.get("asr"))
+        )
         # Push-to-talk / Write-to-talk: MY→EN (fixed, Customize or Both's
         # MY→EN leg) and any Customize Models run with a mic source
         # (EN→MY-style pipeline too).  Both need the microphone.
         mic_overlay = source_kind == "mic" and (effective == "my2en" or custom)
-        use_ptt = bool(ptt) and mic_overlay
+        # Robots mode: PTT is forced on unless Write-to-talk is the only input.
+        use_ptt = (bool(ptt) or (robots and not bool(write))) and mic_overlay
         use_write = bool(write) and mic_overlay
         self._ptt_enabled = use_ptt
         self._write_enabled = use_write
         self._ptt_gate.clear()
-        if custom:
+        if robots:
+            source_lang, target_lang, box_langs = "my", "my", ("my", "my")
+        elif custom:
             source_lang, target_lang = models["source"], models["target"]
             box_langs: tuple[str | None, str | None] = custom_box_codes(
                 source_lang, target_lang
@@ -1324,6 +1632,13 @@ class Session:
             self.source_lang = source_lang
             self.target_lang = target_lang
             self.box_langs = box_langs
+            self._robots = robots
+            self._robot_busy = False
+            self._robot_wait_status = ""
+            self.robot_user = ""
+            self.robot_en = ""
+            self.robot_my = ""
+        avatar_state.reset(enabled=robots)
         self.set_status("စတင်နေတယ် …")
         metrics.reset()
         self.thread = threading.Thread(
@@ -1383,6 +1698,8 @@ class Session:
             self.error = ""
             self.direction = "both"
             self.custom = False
+            self._robots = False
+            self._robot_busy = False
             self.source_lang = "en"
             self.target_lang = "my"
             self.box_langs = ("en", "my")
@@ -1391,6 +1708,7 @@ class Session:
             self.both_my_out = ""
             self.both_my_src = ""
             self.both_en_out = ""
+        avatar_state.reset(enabled=False)
         self._both = True
         self.set_status("စတင်နေတယ် …")
         metrics.reset()
@@ -1532,11 +1850,12 @@ class Session:
         models = dict(models or {})
         leg = getattr(self._tls, "leg", None) if self._both else None
         custom = direction == "custom"
+        robots = direction == "robots"
         if custom:
             models = resolve_custom_models(models)
             translate = models["translator"] != "off"
             english_only = not translate
-        if effective_direction(direction, models.get("asr")) == "my2en":
+        if robots or effective_direction(direction, models.get("asr")) == "my2en":
             self._run_my2en(
                 source_kind,
                 mic_device,
@@ -1549,6 +1868,7 @@ class Session:
                 virtual_device=virtual_device,
                 ptt=ptt,
                 write=write,
+                robots=robots,
             )
             return
         if custom:
@@ -1852,6 +2172,7 @@ class Session:
         window_offset: tuple[int, int] | None = None,
         ptt: bool = False,
         write: bool = False,
+        robots: bool = False,
     ) -> None:
         """Myanmar speech (mic or system audio) -> ASR (MY) -> translator -> Kokoro -> checked outputs."""
         from .kokoro import KokoroSpeaker
@@ -1861,9 +2182,23 @@ class Session:
 
         modes = normalize_audio_modes(audio_modes)
         models = dict(models or {})
+        robots = bool(robots)
         leg = getattr(self._tls, "leg", None) if self._both else None
-        custom = bool(models.get("source") and models.get("target"))
-        if custom:
+        custom = bool(models.get("source") and models.get("target")) and not robots
+        if robots:
+            # My Robots: mic only, PTT / Write-to-talk overlay always on.
+            models = resolve_robots_models(models)
+            source_kind = "mic"
+            source_lang, target_lang = "my", "my"
+            asr_choice = models.get("asr") or None
+            translator_choice = None
+            tts_choice = models.get("tts", "howard")
+            source_code, target_code = "MY", "ROBOT-MY"
+            speak_source = False
+            translate = True
+            if not ptt and not write:
+                ptt = True
+        elif custom:
             source_lang = str(models["source"])
             target_lang = str(models["target"])
             asr_choice = models.get("asr") or None
@@ -1914,18 +2249,34 @@ class Session:
 
             audio_labels: list[str] = []
             sinks: list[Any] = []
-            if "stream" in modes:
+            if "stream" in modes or robots:
+                # My Robots always runs the HTTP hub on :8765 so the 3D avatar
+                # viewer (/avatar/, /events, /pcm) is reachable even when the
+                # "Browser Stream" output is not checked.
                 hub = StreamHub(mode="my2en")
-                server = start_server(
-                    hub,
-                    host="0.0.0.0",
-                    port=STREAM_PORT,
-                    speed=speed,
-                    mode="my2en",
-                )
-                with self.lock:
-                    self.web_url = f"http://{lan_ip()}:{STREAM_PORT}/"
-                audio_labels.append("Stream")
+                try:
+                    server = start_server(
+                        hub,
+                        host="0.0.0.0",
+                        port=STREAM_PORT,
+                        speed=speed,
+                        mode="my2en",
+                    )
+                except OSError as exc:
+                    hub.close()
+                    hub = None
+                    self.add_line(
+                        f"⚠️ Avatar/stream server မဖွင့်နိုင်ပါ (port {STREAM_PORT}: {exc})"
+                    )
+                if server is not None:
+                    with self.lock:
+                        self.web_url = (
+                            f"http://127.0.0.1:{STREAM_PORT}/avatar/"
+                            if robots
+                            else f"http://{lan_ip()}:{STREAM_PORT}/"
+                        )
+                    if "stream" in modes:
+                        audio_labels.append("Stream")
             if "speakers" in modes:
                 sink_device = speaker_device
                 if sink_device is None:
@@ -1965,7 +2316,26 @@ class Session:
             asr_label = "Raj" if asr.__class__.__name__ == "RajStreamingASR" else "freococo"
             self.set_status(f"မော်ဒယ် တင်နေတယ် — ASR (MY · {asr_label}) …")
             asr.load()
-            if translate and not speak_source and not self.stop_event.is_set():
+            if robots and not self.stop_event.is_set():
+                from .robots import RobotTranslator
+
+                self.set_status(
+                    "မော်ဒယ် တင်နေတယ် — Robot translators (MY→EN · EN→MY) …"
+                )
+                translator = RobotTranslator(
+                    translator_in=models["translator_in"],
+                    translator_out=models["translator_out"],
+                    url=models["url"],
+                    model=models["model"],
+                    prompt=models["prompt"],
+                    roleplay=models.get("roleplay", ""),
+                    memory_turns=models["memory"],
+                    emit=self._leg_emit(leg),
+                    on_status=self.set_status,
+                )
+                self._robot_translator = translator
+                translator.load()
+            elif translate and not speak_source and not self.stop_event.is_set():
                 translator_label = {
                     "myanmar": "MyanmarTranslator",
                     "mytranslation": "MyTranslation-300M",
@@ -2036,6 +2406,8 @@ class Session:
                         else None,
                         mode=overlay_mode,
                     )
+                    if robots:
+                        overlay.lock_busy = True
                     overlay.start()
                     self._ptt_overlay = overlay
                     self._ptt_gate.clear()
@@ -2050,8 +2422,29 @@ class Session:
                     if typed_queue is not None and self._typed_queue is typed_queue:
                         self._typed_queue = None
                     typed_queue = None
+                    if robots:
+                        raise RuntimeError(
+                            "PTT / Write-to-talk overlay ဖွင့်မရပါ — My Robots ကို "
+                            "overlay မပါဘဲ မသုံးနိုင်ပါ (mic ကို ခလုတ်နဲ့ပဲ ဖွင့်တာမို့ပါ)။"
+                        )
+            if robots and not ptt_active and not write_active:
+                raise RuntimeError(
+                    "PTT / Write-to-talk overlay မဖွင့်ရပါ — My Robots ကို overlay နဲ့ပဲ သုံးနိုင်ပါ။"
+                )
             if not self.stop_event.is_set():
-                if ptt_active:
+                if robots:
+                    if ptt_active and write_active:
+                        waiting = (
+                            f"🤖 Robot — 🎤 ဖိထားပြီးပြောပါ / ⌨️ စာရိုက်ပြီးပို့ပါ · "
+                            f"{ptt_label}{suffix}"
+                        )
+                    elif ptt_active:
+                        waiting = f"🤖 Robot — 🎤 ဖိထားပြီး ပြောပါ · {ptt_label}{suffix}"
+                    else:
+                        waiting = f"🤖 Robot — ⌨️ စာသားရိုက်ပြီး ပို့ပါ · {ptt_label}{suffix}"
+                    self._robot_wait_status = waiting
+                    self.set_status(waiting)
+                elif ptt_active:
                     self.set_status(f"🎤 PTT — ဖိထားပြီး ပြောပါ · {ptt_label}{suffix}")
                 elif write_active:
                     self.set_status(
@@ -2085,6 +2478,8 @@ class Session:
                 speak_source=speak_source,
                 gate=self._ptt_gate if (ptt_active or write_active) else None,
                 typed_queue=typed_queue,
+                on_job_start=self._robot_started if robots else None,
+                on_job_end=self._robot_finished if robots else None,
             )
         except Exception as exc:  # surfaced in the UI status box
             with self.lock:
@@ -2092,6 +2487,10 @@ class Session:
             self.set_status(f"error: {exc}")
         finally:
             self._ptt_gate.clear()
+            self._robot_busy = False
+            avatar_state.reset(enabled=False)
+            if self._robot_translator is translator:
+                self._robot_translator = None
             if typed_queue is not None and self._typed_queue is typed_queue:
                 self._typed_queue = None
             if self._ptt_overlay is not None:
@@ -2125,6 +2524,13 @@ class Session:
 def _web_markdown(url: str) -> str:
     if not url:
         return ""
+    if url.rstrip("/").endswith("/avatar"):
+        return (
+            "### 🎭 3D Avatar — My Robots\n"
+            f"Browser မှာ ဖွင့်ပါ: [{url}]({url})\n\n"
+            "My Robots Start လုပ်ထားရင် avatar က အလိုလို ချိတ်ထားတယ် — "
+            "PTT ဖိစဉ် နားထောင်၊ စဉ်းစားနေချိန် ခေါင်းငြမ်း၊ အသံထွက်နေချိန် နှုတ်ခမ်းလှုပ်ရှား (lip-sync) ကို ကြည့်ရန်။"
+        )
     return (
         "### 🔊 ဖုန်း/တခြားစက်နဲ့ နားထောင်ရန်\n"
         f"Browser မှာ ဖွင့်ပါ: [{url}]({url})\n\n"
@@ -2169,6 +2575,21 @@ MODE_NOTES = {
         "Translator = Off ရွေးရင် ဘာသာမပြန်ဘဲ စာသားပဲ ပြမယ် (အသံမထုတ်)။\n"
         "**🎤 Push-to-talk overlay** (Options က checkbox — default ပိတ်) ဖွင့်ထားပြီး Source = **Microphone** ရွေးထားရင် ညာဘက်အပေါ်ထောင့်မှာ hold-to-talk ခလုတ်လေး ပေါ်လာမယ်: ဖိထားစဉ်ပဲ mic ကို နားထောင်ပြီး လွှတ်လိုက်တာနဲ့ ချက်ချင်း ဘာသာပြန်မယ် (အပြင်သံတွေ မဝင်တော့ဘူး) — Customize Models ရဲ့ ဘယ် input/output language နဲ့မဆို ရတယ်။ "
         "**⌨️ Write-to-talk window** (Options က checkbox — default ပိတ်) ဖွင့်ထားရင်လည်း Source = **Microphone** မှာ သီးခြား text field window ပေါ်လာမယ် — စာသားရိုက်ပြီး Enter နှိပ်ရင် ASR မသုံးဘဲ တိုက်ရိုက် ဘာသာပြန် + TTS ပို့မယ်။ Window ထဲက **✓ ဘာသာပြန်** (default ON) ကို OFF လုပ်ရင် ရိုက်တဲ့စာသားကို ဘာသာမပြန်ဘဲ တိုက်ရိုက်ဖတ်မယ်။"
+    ),
+    "robots": (
+        "### 🤖 My Robots — မြန်မာပြော → AI (Ollama) ဖြေ → မြန်မာအသံ\n"
+        "**🎤 Push-to-talk** (ဖိထားပြီးပြော၊ လွှတ်ရင် ပို့) သို့မဟုတ် **⌨️ Write-to-talk** (စာရိုက်ပြီး Enter) နဲ့ပဲ ပြောပါ — "
+        "Robot စဉ်းစားနေ/ပြောနေချိန်မှာ mic ကို လုံးဝ မဖမ်းဘူး (echo မဝင်၊ AirPods မလိုဘဲ speaker နဲ့တောင် ရ)။\n"
+        "- **လမ်းကြောင်း**: မြန်မာ ASR → Translator (MY→EN) → **Ollama LLM** (URL ထဲက server, `think=false`) → Translator (EN→MY) → မြန်မာ TTS။\n"
+        "- Translator နှစ်ခုကို အမျိုးအစား တူတူ (ဥပမာ VoxNexus ချင်း) ဒါမှမဟုတ် မတူတာ ရွေးနိုင်တယ်။ "
+        "Ollama ကို local (`http://127.0.0.1:11434`) ဒါမှမဟုတ် LAN/အခြား machine ကနေလည်း ခေါ်နိုင်တယ်။ "
+        "URL ဘေးက **🔄 စစ်ဆေး** နှိပ်ရင် server မှာ ရှိတဲ့ model စာရင်း ထုတ်ပြမယ်။\n"
+        "- Write window ရဲ့ **✓ ဘာသာပြန်** = ဘာသာပြန်ပြီး LLM ဆီပို့ · **✗ ဘာသာပြန်** = ရိုက်တဲ့စာသားအတိုင်း LLM ဆီ တိုက်ရိုက်ပို့။ "
+        "Robot ဖြေနေချိန် ထပ်ပို့ရင် ignore ဖြစ်မယ် — ပြီးမှ ပြန်ပို့ပါ။\n"
+        "- 🎭 **Role-play** text field — ဇာတ်ကောင် / အခြေအနေကို ကြိုရေးထားပါ (ဥပမာ \"You are a pirate captain…\") — "
+        "**Start တိုင်း System prompt နောက်မှာ အလိုလို ပေါင်းထည့်ပြီး LLM ဆီ ပို့မယ်**; ရေးထားတာ auto-save ဖြစ်တယ် "
+        "(session run နေစဉ်ပြောင်းလည်း နောက်အလှည့်ကစပြီး သုံးမယ်)။\n"
+        "- 🔇 အသံမထွက်စေချင်ရင် Audio output အကုန် မခြစ်ပါနဲ့ — စာသားပဲ ပြမယ် (သို့) Stream ခြစ်ပြီး နားကပ်နဲ့ နားထောင်ပါ။"
     ),
 }
 
@@ -2255,8 +2676,11 @@ def build_ui() -> Any:
     )
     saved_both = load_both_models()
     saved_both_routing = load_both_routing()
+    saved_robots = load_robots_models()
+    saved_robots_routing = load_robots_routing()
     saved_ui = load_ui_settings()
     both_choices = both_model_choices()
+    robot_choices = robots_model_choices()
     initial_mic_choices = input_devices()
     _, initial_mic = merge_choices(
         initial_mic_choices, saved_both_routing["mic"], "default"
@@ -2285,6 +2709,9 @@ def build_ui() -> Any:
             state["both_my_out"],
             state["both_my_src"],
             state["both_en_out"],
+            state["robot_user"],
+            state["robot_en"],
+            state["robot_my"],
             metrics.format_text(),
             metrics.format_advanced_text(),
         )
@@ -2380,6 +2807,15 @@ def build_ui() -> Any:
         both_en_asr: Any = None,
         ptt: bool = False,
         write: bool = False,
+        robots_asr: Any = None,
+        robots_translator_in: Any = None,
+        robots_translator_out: Any = None,
+        robots_tts: Any = None,
+        robots_url: Any = None,
+        robots_model: Any = None,
+        robots_prompt: Any = None,
+        robots_roleplay: Any = None,
+        robots_memory: Any = None,
     ) -> tuple[Any, ...]:
         if session.running():
             session.stop()
@@ -2439,6 +2875,45 @@ def build_ui() -> Any:
         virtual_device: int | None = None
         if "virtual" in modes:
             virtual_device = parse_device_choice(virtual_choice)
+        if direction == "robots":
+            # My Robots: microphone only, PTT / Write-to-talk overlay always
+            # on (Session.start forces PTT on when neither box is checked).
+            robots_models = save_robots_models(
+                {
+                    "asr": robots_asr,
+                    "translator_in": robots_translator_in,
+                    "translator_out": robots_translator_out,
+                    "tts": robots_tts,
+                    "url": robots_url,
+                    "model": robots_model,
+                    "prompt": robots_prompt,
+                    "roleplay": robots_roleplay,
+                    "memory": robots_memory,
+                }
+            )
+            save_robots_routing(
+                {
+                    "mic": mic_choice,
+                    "speaker": speaker_choice,
+                    "virtual": virtual_choice,
+                }
+            )
+            session.start(
+                "mic",
+                parse_mic_choice(mic_choice),
+                modes,
+                speaker_device,
+                False,
+                bool(show_window),
+                float(speed),
+                direction="robots",
+                translate=True,
+                models=robots_models,
+                virtual_device=virtual_device,
+                ptt=bool(ptt),
+                write=bool(write),
+            )
+            return refresh()
         if direction == "custom":
             models = save_custom_models(
                 {
@@ -2516,11 +2991,12 @@ def build_ui() -> Any:
     ) -> tuple[Any, ...]:
         custom = direction == "custom"
         both = direction == "both"
-        effective = effective_direction(direction, asr_choice)
+        robots = direction == "robots"
+        effective = "my2en" if robots else effective_direction(direction, asr_choice)
         modes = normalize_audio_modes(audio_modes)
-        show_mic = both or source_kind == "mic"
-        show_speaker = both or "speakers" in modes
-        show_virtual = both or "virtual" in modes
+        show_mic = both or robots or source_kind == "mic"
+        show_speaker = both or robots or "speakers" in modes
+        show_virtual = both or robots or "virtual" in modes
         choices, value = _merge_speaker(
             effective, current_speaker, refresh=can_refresh()
         )
@@ -2528,9 +3004,12 @@ def build_ui() -> Any:
             effective,
             current_virtual,
             refresh=can_refresh(),
-            exclude=speaker_exclude("both" if both else effective, source_kind),
+            exclude=speaker_exclude(
+                "both" if both else effective, "mic" if robots else source_kind
+            ),
             virtual_only=True,
         )
+        robots_note_update = gr.update()
         if both:
             routing = load_both_routing()
             mic_choices, mic_value = merge_choices(
@@ -2543,6 +3022,18 @@ def build_ui() -> Any:
             asr_update = translator_update = tts_update = gr.update()
             note = ""
             both_note_update = gr.update(value=both_note_markdown(resolved_both))
+        elif robots:
+            routing = load_robots_routing()
+            mic_choices, mic_value = merge_choices(
+                input_devices(refresh=can_refresh()), routing["mic"], "default"
+            )
+            mic_update = gr.update(
+                visible=True, choices=mic_choices, value=mic_value
+            )
+            asr_update = translator_update = tts_update = gr.update()
+            note = ""
+            both_note_update = gr.update()
+            robots_note_update = gr.update(value=robots_note_markdown(load_robots_models()))
         else:
             mic_update = gr.update(visible=show_mic)
             both_note_update = gr.update()
@@ -2584,7 +3075,7 @@ def build_ui() -> Any:
                 resolved["translator"],
                 resolved["tts"],
             )
-        elif not both:
+        elif not both and not robots:
             asr_update = translator_update = tts_update = gr.update()
             note = ""
         return (
@@ -2592,7 +3083,7 @@ def build_ui() -> Any:
             gr.update(
                 label=TRANSLATE_OFF_LABELS.get(direction, TRANSLATE_OFF_LABELS["en2my"]),
                 value=False,
-                visible=not custom and not both,
+                visible=not custom and not both and not robots,
             ),
             gr.update(visible=show_speaker, choices=choices, value=value),
             gr.update(visible=show_speaker),
@@ -2605,12 +3096,15 @@ def build_ui() -> Any:
             gr.update(value=note) if custom else gr.update(),
             gr.update(visible=both),
             both_note_update,
-            gr.update(visible=not both),
+            gr.update(visible=not both and not robots),
             gr.update(visible=not both),
             mic_update,
             gr.update(visible=show_mic),
-            gr.update(visible=not both),
+            gr.update(visible=not both and not robots),
             gr.update(visible=both),
+            gr.update(visible=robots),
+            robots_note_update,
+            gr.update(visible=robots),
         )
 
     def on_language_change(
@@ -2993,7 +3487,12 @@ def build_ui() -> Any:
         speaker_choice: Any,
         virtual_choice: Any,
     ) -> None:
-        """Remember the Both-mode mic / speaker / virtual-mic routing."""
+        """Remember the Both-mode / My Robots mic / speaker / virtual-mic routing."""
+        if direction == "robots":
+            save_robots_routing(
+                {"mic": mic_choice, "speaker": speaker_choice, "virtual": virtual_choice}
+            )
+            return
         if direction != "both":
             return
         save_both_routing(
@@ -3020,6 +3519,82 @@ def build_ui() -> Any:
             gr.update(value=both_note_markdown(saved)),
         )
 
+    def on_robots_change(
+        asr_choice: Any,
+        translator_in: Any,
+        translator_out: Any,
+        tts_choice: Any,
+        url: Any,
+        model: Any,
+        prompt: Any,
+        roleplay: Any,
+        memory: Any,
+    ) -> Any:
+        """Save the My Robots selection (incl. System prompt / Role-play) on every change."""
+        resolved = save_robots_models(
+            {
+                "asr": asr_choice,
+                "translator_in": translator_in,
+                "translator_out": translator_out,
+                "tts": tts_choice,
+                "url": url,
+                "model": model,
+                "prompt": prompt,
+                "roleplay": roleplay,
+                "memory": memory,
+            }
+        )
+        session.update_robot_prompt(resolved["prompt"], resolved["roleplay"])
+        return gr.update(value=robots_note_markdown(resolved))
+
+    def on_robots_check(url_choice: Any, model_choice: Any) -> tuple[Any, Any]:
+        """🔄 button: ask the Ollama server for its installed models."""
+        base = normalize_url(url_choice)
+        note = robots_note_markdown(load_robots_models())
+        try:
+            names = fetch_ollama_models(base)
+        except OllamaError as exc:
+            return gr.update(), gr.update(value=f"{note}\n\n⚠️ {exc}")
+        if not names:
+            return (
+                gr.update(),
+                gr.update(
+                    value=f"{note}\n\n⚠️ Ollama server (`{base}`) မှာ model မရှိပါ — "
+                    "`ollama pull <model>` လုပ်ပါ။"
+                ),
+            )
+        current = str(model_choice or "").strip()
+        value = current if current in names else names[0]
+        return (
+            gr.update(choices=[(name, name) for name in names], value=value),
+            gr.update(
+                value=f"{note}\n\n✅ Ollama ချိတ်ရပြီ — model {len(names)} ခု: "
+                + ", ".join(f"`{name}`" for name in names)
+            ),
+        )
+
+    def on_load_robots() -> tuple[Any, ...]:
+        """Reload the saved My Robots selection from disk when a page opens."""
+        saved = load_robots_models()
+        choices = robots_model_choices()
+        return (
+            gr.update(choices=choices["asr"], value=saved["asr"]),
+            gr.update(choices=choices["translator"], value=saved["translator_in"]),
+            gr.update(choices=choices["translator"], value=saved["translator_out"]),
+            gr.update(choices=choices["tts"], value=saved["tts"]),
+            gr.update(value=saved["url"]),
+            gr.update(choices=[(saved["model"], saved["model"])], value=saved["model"]),
+            gr.update(value=saved["prompt"]),
+            gr.update(value=saved["roleplay"]),
+            gr.update(value=saved["memory"]),
+            gr.update(value=robots_note_markdown(saved)),
+        )
+
+    def on_clear_robot() -> tuple[Any, ...]:
+        """🧹 button: clear the conversation history and robot boxes."""
+        session.clear_robot_history()
+        return refresh()
+
     with gr.Blocks(title="Myanmar Live Translator — English ⇄ မြန်မာ") as demo:
         gr.Markdown("# Myanmar Live Translator — English ⇄ မြန်မာ")
         gr.Markdown(
@@ -3045,7 +3620,8 @@ def build_ui() -> Any:
                 "**EN → MY**: Chrome/player ရဲ့ English အသံကို မြန်မာစာသားနဲ့ အသံအဖြစ် ပြမယ်။  \n"
                 "**MY → EN**: မြန်မာစကား (mic / system audio) ကို English စာသားနဲ့ English အသံအဖြစ် ပြမယ်။  \n"
                 "**🧩 Customize Models**: Input/Output ဘာသာစကား + ASR · Translator · TTS ကို ကိုယ်တိုင် ရွေး။  \n"
-                "**🔀 Both Customize**: EN→MY နဲ့ MY→EN ကို စက်တစ်လုံးတည်းမှာ တပြိုင်တည်း — ကိုယ်က မြန်မာလိုပြောရင် ဟိုဘက်က English ကြားမယ်၊ ဟိုဘက်က English ပြောရင် ကိုယ် မြန်မာလို ကြားမယ် (AirPods/Headphone နဲ့)။"
+                "**🔀 Both Customize**: EN→MY နဲ့ MY→EN ကို စက်တစ်လုံးတည်းမှာ တပြိုင်တည်း — ကိုယ်က မြန်မာလိုပြောရင် ဟိုဘက်က English ကြားမယ်၊ ဟိုဘက်က English ပြောရင် ကိုယ် မြန်မာလို ကြားမယ် (AirPods/Headphone နဲ့)။  \n"
+                "**🤖 My Robots**: မြန်မာလိုပြောပြီး Ollama LLM ကို မေး — ဖြေချက်ကို မြန်မာလို ပြန်ဖတ်တယ် (PTT / Write-to-talk နဲ့ပဲ; echo မဝင်)။"
             )
             mode_note = gr.Markdown(MODE_NOTES["en2my"])
             with gr.Accordion("Setup guide / ပြင်ဆင်နည်း", open=True):
@@ -3056,6 +3632,7 @@ def build_ui() -> Any:
                 ("မြန်မာ → English", "my2en"),
                 ("🧩 Customize Models", "custom"),
                 ("🔀 Both Customize (EN→MY + MY→EN)", "both"),
+                ("🤖 My Robots (မြန်မာပြော → AI ဖြေ)", "robots"),
             ],
             value="en2my",
             label="Direction",
@@ -3149,6 +3726,71 @@ def build_ui() -> Any:
                     label="Both · MY→EN TTS",
                     allow_custom_value=True,
                 )
+        with gr.Accordion(
+            "🤖 My Robots — မြန်မာပြော → Ollama LLM → မြန်မာအသံ (PTT / Write-to-talk)",
+            open=True,
+            visible=False,
+        ) as robots_group:
+            robots_note = gr.Markdown(robots_note_markdown(saved_robots))
+            with gr.Row():
+                robots_asr = gr.Dropdown(
+                    choices=robot_choices["asr"],
+                    value=saved_robots["asr"],
+                    label="Robot · ASR (MY)",
+                    allow_custom_value=True,
+                )
+                robots_translator_in = gr.Dropdown(
+                    choices=robot_choices["translator"],
+                    value=saved_robots["translator_in"],
+                    label="Robot · Translator MY→EN (LLM ဆီဝင်)",
+                    allow_custom_value=True,
+                )
+                robots_translator_out = gr.Dropdown(
+                    choices=robot_choices["translator"],
+                    value=saved_robots["translator_out"],
+                    label="Robot · Translator EN→MY (LLM ထွက်)",
+                    allow_custom_value=True,
+                )
+                robots_tts = gr.Dropdown(
+                    choices=robot_choices["tts"],
+                    value=saved_robots["tts"],
+                    label="Robot · TTS (MY)",
+                    allow_custom_value=True,
+                )
+            with gr.Row():
+                robots_url = gr.Textbox(
+                    value=saved_robots["url"],
+                    label="Ollama URL",
+                    placeholder="http://127.0.0.1:11434",
+                )
+                robots_model = gr.Dropdown(
+                    choices=[(saved_robots["model"], saved_robots["model"])],
+                    value=saved_robots["model"],
+                    label="Ollama model (think=false)",
+                    allow_custom_value=True,
+                )
+                robots_check_btn = gr.Button("🔄 စစ်ဆေး / မော်ဒယ်စာရင်း", size="sm")
+            with gr.Row():
+                robots_prompt = gr.Textbox(
+                    value=saved_robots["prompt"],
+                    label="System prompt — အခြေခံ ညွှန်ကြားချက် (Robot ကို ညွှန်ကြားချက် · Start တိုင်း LLM ဆီ ပါမယ်)",
+                    lines=3,
+                    max_lines=6,
+                )
+                robots_memory = gr.Slider(
+                    minimum=0,
+                    maximum=12,
+                    value=int(saved_robots["memory"]),
+                    step=1,
+                    label="မှတ်မိမယ့် စကားအလှည့် (turns)",
+                )
+            robots_roleplay = gr.Textbox(
+                value=saved_robots["roleplay"],
+                label="🎭 Role-play — ဇာတ်ကောင် / အခြေအနေ (ကြိုရေးထားပြီး Start တိုင်း System prompt နောက်မှာ အလိုလို ပေါင်းထည့်မယ် · auto-save)",
+                placeholder=ROBOTS_ROLEPLAY_PLACEHOLDER,
+                lines=3,
+                max_lines=8,
+            )
         with gr.Row() as source_kind_row:
             source_kind = gr.Radio(
                 choices=[
@@ -3234,6 +3876,24 @@ def build_ui() -> Any:
                     both_en_out_box = gr.Textbox(
                         label="", show_label=False, interactive=False, lines=2
                     )
+        with gr.Group(visible=False) as robots_boxes_row:
+            with gr.Row():
+                with gr.Column():
+                    gr.Markdown("**🎤 ကိုယ်ပြောတာ (မြန်မာ)**")
+                    robots_user_box = gr.Textbox(
+                        label="", show_label=False, interactive=False, lines=2
+                    )
+                with gr.Column():
+                    gr.Markdown("**🤖 Robot — English**")
+                    robots_en_box = gr.Textbox(
+                        label="", show_label=False, interactive=False, lines=2
+                    )
+                with gr.Column():
+                    gr.Markdown("**🤖 Robot — မြန်မာ (အသံဖတ်မယ့်စာသား)**")
+                    robots_my_box = gr.Textbox(
+                        label="", show_label=False, interactive=False, lines=2
+                    )
+            robots_clear_btn = gr.Button("🧹 Robot မှတ်တမ်း ရှင်းရန်", size="sm")
         with gr.Accordion("Options / ရွေးချယ်စရာများ", open=True):
             with gr.Row():
                 translate_off = gr.Checkbox(
@@ -3243,11 +3903,11 @@ def build_ui() -> Any:
                     label="Floating subtitle window", value=True
                 )
                 ptt_overlay = gr.Checkbox(
-                    label="🎤 Push-to-talk overlay (MY→EN / Customize — ဖိထားမှ ဖမ်း)",
+                    label="🎤 Push-to-talk overlay (MY→EN / Customize / 🤖 Robots — ဖိထားမှ ဖမ်း)",
                     value=bool(saved_ui["ptt"]),
                 )
                 write_talk = gr.Checkbox(
-                    label="⌨️ Write-to-talk window (MY→EN / Customize — စာသားရိုက်ပြီး ပို့)",
+                    label="⌨️ Write-to-talk window (MY→EN / Customize / 🤖 Robots — စာသားရိုက်ပြီး ပို့)",
                     value=bool(saved_ui["write"]),
                 )
                 advanced_diag = gr.Checkbox(
@@ -3303,6 +3963,15 @@ def build_ui() -> Any:
             both_en_asr,
             ptt_overlay,
             write_talk,
+            robots_asr,
+            robots_translator_in,
+            robots_translator_out,
+            robots_tts,
+            robots_url,
+            robots_model,
+            robots_prompt,
+            robots_roleplay,
+            robots_memory,
         ]
         outputs = [
             status_box,
@@ -3317,6 +3986,9 @@ def build_ui() -> Any:
             both_my_out_box,
             both_my_src_box,
             both_en_out_box,
+            robots_user_box,
+            robots_en_box,
+            robots_my_box,
             diagnostics,
             advanced_box,
         ]
@@ -3354,6 +4026,9 @@ def build_ui() -> Any:
                 mic_refresh,
                 single_boxes_row,
                 both_boxes_row,
+                robots_group,
+                robots_note,
+                robots_boxes_row,
             ],
         )
         source_lang.change(
@@ -3395,6 +4070,37 @@ def build_ui() -> Any:
                 inputs=both_model_inputs,
                 outputs=[both_note],
             )
+        robot_pickers = [
+            robots_asr,
+            robots_translator_in,
+            robots_translator_out,
+            robots_tts,
+            robots_url,
+            robots_model,
+            robots_prompt,
+            robots_roleplay,
+            robots_memory,
+        ]
+        for robot_picker in robot_pickers:
+            robot_picker.change(
+                on_robots_change,
+                inputs=robot_pickers,
+                outputs=[robots_note],
+            )
+        for robot_text in (robots_prompt, robots_roleplay):
+            # Save when leaving the field too (covers browsers where .change
+            # only fires on blur) — same handler, same auto-save.
+            robot_text.blur(
+                on_robots_change,
+                inputs=robot_pickers,
+                outputs=[robots_note],
+            )
+        robots_check_btn.click(
+            on_robots_check,
+            inputs=[robots_url, robots_model],
+            outputs=[robots_model, robots_note],
+        )
+        robots_clear_btn.click(on_clear_robot, inputs=None, outputs=outputs)
         for routing_picker in (mic_device, speaker_device, virtual_device):
             routing_picker.change(
                 on_both_routing_change,
@@ -3460,6 +4166,22 @@ def build_ui() -> Any:
                 both_my_translator,
                 both_my_tts,
                 both_note,
+            ],
+        )
+        demo.load(
+            on_load_robots,
+            inputs=None,
+            outputs=[
+                robots_asr,
+                robots_translator_in,
+                robots_translator_out,
+                robots_tts,
+                robots_url,
+                robots_model,
+                robots_prompt,
+                robots_roleplay,
+                robots_memory,
+                robots_note,
             ],
         )
         demo.load(

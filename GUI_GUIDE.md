@@ -25,12 +25,14 @@ cd myanmar-live-translator
 1. **📖 အသုံးပြုနည်း / Help ပြရန်** — နှိပ်ရင် mode ရှင်းလင်းချက်နဲ့ Setup
    guide ပေါ်လာမယ်; ပြန်နှိပ်ရင် (`✖ အသုံးပြုနည်း ပိတ်ရန်`) ပြန်ပိတ်မယ်။
    ပုံမှန်အခါ ဖျောက်ထားလို့ UI ရှင်းနေတယ်။
-2. **Direction** (radio) — ရွေးချယ်စရာ ၄ မျိုး:
+2. **Direction** (radio) — ရွေးချယ်စရာ ၅ မျိုး:
    - **English → မြန်မာ** — EN→MY (သူများပြောတဲ့ English ကို မြန်မာစာသား +
      အသံ)
    - **မြန်မာ → English** — MY→EN (မြန်မာစကားကို English စာသား + အသံ)
    - **🧩 Customize Models** — ဘာသာစကား + ASR/Translator/TTS ကိုယ်တိုင်ရွေး
    - **🔀 Both Customize (EN→MY + MY→EN)** — နှစ်ဖက်တစ်ပြိုင်တည်း
+   - **🤖 My Robots (မြန်မာပြော → AI ဖြေ)** — မြန်မာလိုပြော/ရိုက် → Ollama
+     LLM ဖြေ → မြန်မာအသံ (PTT / Write-to-talk နဲ့ပဲ)
 3. **🧩 Customize Models** (direction = Customize ရွေးမှ ပေါ်) —
    Input language / Output language ရွေးပြီး ASR · Translator · TTS ရွေး
    (ဘာသာစကားနဲ့ ကိုက်တဲ့ model ပဲ dropdown မှာ ပေါ်တယ်)။ ရွေးတိုင်း
@@ -39,6 +41,30 @@ cd myanmar-live-translator
    EN→MY leg အတွက် ASR/Translator/TTS နဲ့ MY→EN leg အတွက်
    ASR/Translator/TTS (စုစုပေါင်း ၆ dropdown)။ `.cache/both_models.json` မှာ
    save ဖြစ်တယ်။
+4b. **🤖 My Robots** (direction = My Robots ရွေးမှ ပေါ်) —
+   - **Robot · ASR (MY)** — `freococo` / `Raj` / `Nara SAR`
+   - **Robot · Translator MY→EN (LLM ဆီဝင်)** — `VoxNexus` /
+     `MyanmarTranslator` / `MyTranslation-300M`
+   - **Robot · Translator EN→MY (LLM ထွက်)** — အထက်ပါ ၃ မျိုးထဲက ရွေး
+     (နှစ်ခု တူတူ ဖြစ်ချင်လည်း ရ၊ မတူတာလည်း ရ)
+   - **Robot · TTS (MY)** — `Howard` / `Nara Mini v1`
+   - **Ollama URL** — default `http://127.0.0.1:11434` (LAN/တခြား machine
+     ကလည်း ရ)
+   - **Ollama model (think=false)** — default `bonsai-2:4b`; ကိုယ်တိုင်
+     ရိုက်ထည့်လည်း ရ။ ဘေးက **🔄 စစ်ဆေး / မော်ဒယ်စာရင်း** နှိပ်ရင် server
+     ပေါ်က model စာရင်းနဲ့ ✅/⚠️ ချိတ်ဆက်မှု အခြေအနေ ပြမယ်။
+   - **System prompt** — Robot ရဲ့ အခြေခံ ညွှန်ကြားချက် (default က English နဲ့
+     အတိုအထွာ ဖြေဖို့/TTS နဲ့ ကိုက်ဖို့ သတ်မှတ်ထားတယ်; Start တိုင်း LLM ဆီ
+     ပါသွားတယ်)
+   - **🎭 Role-play** — ဇာတ်ကောင် / အခြေအနေ ကြိုရေးရန် text field (ဥပမာ
+     `You are a pirate captain…`); **Start တိုင်း System prompt နောက်မှာ
+     အလိုလို ပေါင်းထည့်ပြီး LLM ဆီ ပို့တယ်**; နှစ်ခုလုံး auto-save (run နေစဉ်
+     ပြောင်းလည်း နောက်အလှည့်က စသုံးတယ်)
+   - **မှတ်မိမယ့် စကားအလှည့် (turns)** — 0–12 (default 6) — စကားပြောခဲ့တဲ့
+     အလှည့်ဘယ်လောက် မှတ်မလဲ
+   - ရွေးတိုင်း `.cache/robots_models.json` / `.cache/robots_routing.json` မှာ
+     save ဖြစ်တယ်။ Robot mode မှာ Source က mic ပဲဖြစ်ရမယ် (Source radio
+     မပေါ်ဘူး) — ပြောရန် PTT / Write-to-talk ပဲ သုံးတယ်။
 5. **Source** (radio) — `System audio (BlackHole)` သို့မဟုတ် `Microphone`။
    - **System audio** = BlackHole 2ch (Multi-Output Device ကနေ ယူ) — EN→MY
      အတွက် သူများပြောတဲ့အသံ/Chrome/player အသံ။
@@ -71,6 +97,9 @@ cd myanmar-live-translator
 9. **စာသား box များ** — ပုံမှန် mode: English box + မြန်မာ box။ Both mode:
    box နှစ်စုံ — **🔊 သူများပြောတာ (EN→MY)**: English မူရင်း → မြန်မာ
    ဘာသာပြန်; **🎤 ကိုယ်ပြောတာ (MY→EN)**: မြန်မာ မူရင်း → English ဘာသာပြန်။
+   My Robots mode: box ၃ ခု — **🎤 ကိုယ်ပြောတာ (မြန်မာ)** →
+   **🤖 Robot (English)** → **🤖 Robot (မြန်မာ)**, နဲ့ **🧹 Robot မှတ်တမ်း
+   ရှင်းရန်** button (box + စကားပြောမှတ်တမ်း ရှင်းတယ်)။
 10. **Options / ရွေးချယ်စရာများ**:
     - **English only** (EN→MY) / **မြန်မာစာသားပဲ ပြ** (MY→EN) — ဘာသာပြန်
       မလုပ်ဘဲ မူရင်းစာသားပဲ ပြ (အသံမထုတ်)။
@@ -181,6 +210,46 @@ cd myanmar-live-translator
    **⌨️ Write-to-talk** popup တွေကတော့ **MY→EN (mic) leg** ကိုပဲ သက်ရောက်တယ်
    (EN→MY leg က ဆက်နားထောင်နေတယ်)။
 
+### E. 🤖 My Robots — မြန်မာလိုပြောပြီး Ollama AI နဲ့ စကားပြော
+
+1. (တစ်ကြိမ်) Ollama ကို ဖွင့်ထားပြီး model ဆွဲထားပါ — ဥပမာ
+   `ollama pull bonsai-2:4b` (Ollama က local `http://127.0.0.1:11434` မှာ
+   run နေရမယ်; တခြား machine ဆိုရင် URL ပြောင်းထည့်ပါ)
+2. Direction = **🤖 My Robots (မြန်မာပြော → AI ဖြေ)**
+3. **🤖 My Robots** accordion ထဲမှာ ASR · Translator MY→EN · Translator
+   EN→MY · TTS ရွေး; **Ollama URL** / **Ollama model** ထည့်ပြီး **🔄 စစ်ဆေး /
+   မော်ဒယ်စာရင်း** နှိပ်ပြီး ✅ ဖြစ်ကြောင်း စစ်ပါ (System prompt နဲ့ memory
+   turns ကိုလည်း ညှိနိုင်တယ်)။ **Role-play** လုပ်ချင်ရင် **🎭 Role-play**
+   field ထဲမှာ ဇာတ်ကောင်/အခြေအနေ ကြိုရေးထားပါ — Start တိုင်း System prompt
+   နောက်မှာ ပေါင်းထည့်ပြီး LLM ဆီ ပို့မယ်; auto-save ဖြစ်တယ်။
+4. Options မှာ **🎤 Push-to-talk overlay** နဲ့/သို့မဟုတ် **⌨️ Write-to-talk
+   window** ခြစ်ပါ (Write မခြစ်ထားရင် PTT ကို အလိုလို ဖွင့်ပေးတယ်) — Robot
+   mode မှာ ဒီနှစ်ခုထဲက တစ်ခုခုနဲ့ပဲ ပြောလို့ရမယ် (mic ကို အမြဲ မဖမ်းဘူး)
+5. Audio output ရွေး (Stream / Speakers / Virtual mic — ဘာမှ မခြစ်ရင်
+   စာသားပဲ) → **▶ Start**
+6. ပြောရန် — PTT ခလုတ်ကို ဖိထားပြီး မြန်မာလိုပြော၊ လွှတ်လိုက်ရင်
+   Robot ဆီ ပို့မယ်; သို့မဟုတ် Write window ထဲမှာ စာရိုက်ပြီး Enter။
+   Write window ရဲ့ **✓ ဘာသာပြန်** — ON = ဘာသာပြန်ပြီး LLM ဆီပို့; OFF =
+   ရိုက်တဲ့စာသားအတိုင်း LLM ဆီ တိုက်ရိုက်ပို့ (ဥပမာ English လို ရိုက်ပြီး
+   LLM ကို တိုက်ရိုက်မေးချင်ရင်)။
+7. Robot ဖြေနေချိန် (status **🤖 ဖြေနေတယ် — ခဏစောင့်ပါ …**, PTT panel က
+   🤖 ပြပြီး ဖိလည်း မရ) ထပ်ပို့ရင် **ignore** ဖြစ်မယ် — အဖြေပြီးမှ
+   ပြန်ပို့ပါ။ Box ၃ ခုမှာ ကိုယ့်စကား / Robot English / Robot မြန်မာ
+   ပြမယ်။
+8. **🎭 3D Avatar ကြည့်ရန်** — My Robots Start လုပ်ထားချိန် (LAN server
+   `:8765` ဖွင့်နေချိန်) browser မှာ **`http://127.0.0.1:8765/avatar/`**
+   ဖွင့်ပါ (GUI ရဲ့ link ကိုလည်း နှိပ်လို့ရတယ်)။ VRM avatar က Robot ရဲ့
+   စကားသံနဲ့ ပါးစပ် lip-sync လုပ်မယ်၊ နားထောင်နေတယ် / စဉ်းစားနေတယ် /
+   ပြောနေတယ် ဟန် ပြောင်းမယ်၊ စာသား bubble တွေ ပြမယ် (viewer က
+   အသံမထုတ်ဘူး — အသံကို Audio output ကနေ သီးခြားနားထောင်ရတယ်)။
+   ကိုယ်ပိုင် VRM model ကို `<workspace>/.cache/avatar/` ထဲမှာ
+   `default.vrm` (သို့ တခြား `.vrm`) ထည့်ထားရင် သုံးမယ်; model မရှိရင်
+   "VRM model မတွေ့ပါ" ပြမယ်။ URL မှာ `?model=<filename.vrm>` ထည့်ရင်
+   folder ထဲက တခြား model ကို ရွေးလို့ရတယ်။ Viewer app ကို `avatar/`
+   folder က Vite app က ဆောက်ပေးတာ (`./run.sh` က dist မရှိရင် အလိုလို
+   build လုပ်တယ်; Node.js/npm မရှိရင် `cd avatar && npm install && npm run
+   build` ကို ကိုယ်တိုင်လုပ်ရမယ်)။
+
 ## ၄။ LAN page (`http://<Mac-IP>:8765/`) — Browser Stream
 
 - Browser Stream ခြစ်ထားရင် TTS အသံကို LAN page ကနေ နားထောင်တယ်
@@ -206,6 +275,9 @@ cd myanmar-live-translator
 | `.cache/ptt_window.json` | PTT panel ရွှေ့ထားတဲ့ နေရာ |
 | `.cache/write_window.json` | Write-to-talk window ရွှေ့ထားတဲ့ နေရာ |
 | `.cache/write_settings.json` | Write-to-talk `✓ ဘာသာပြန်` checkbox အခြေအနေ |
+| `.cache/robots_models.json` | My Robots ရွေးချယ်မှု (ASR, translator_in, translator_out, tts, url, model, prompt, memory_turns) |
+| `.cache/robots_routing.json` | My Robots device ရွေးချယ်မှု (mic, speaker, virtual) |
+| `.cache/avatar/*.vrm` | 3D Avatar viewer အတွက် VRM model ဖိုင်များ (repo ထဲ မပါ; user ကိုယ်တိုင်ထည့်ရန် — `default.vrm` သို့မဟုတ် ဖိုင်အမည်အလိုက်) |
 
 Page reload / app restart လုပ်လည်း အတိုင်းပြန်ပေါ်တယ်။
 
@@ -222,6 +294,13 @@ Page reload / app restart လုပ်လည်း အတိုင်းပြ�
 - **TTS အသံ မထွက်** → Audio output checkbox ခြစ်ထားရဲ့လား၊ Browser Stream
   ဆိုရင် LAN page ဖွင့်ထားရဲ့လား၊ TTS = Off မဟုတ်ရဲ့လား စစ်ပါ။
 - **First Start နှေးတယ်** → model တင်နေတာ (~20–40 s ပထမအကြိမ်)။
+- **My Robots: History မှာ `⚠️` error** → Ollama ဖွင့်ထားရဲ့လား
+  (`http://127.0.0.1:11434`), model ဆွဲထားရဲ့လား (`ollama pull <model>`),
+  URL/model အမှန်ရိုက်ထားရဲ့လား စစ်ပါ; **🔄 စစ်ဆေး / မော်ဒယ်စာရင်း** နှိပ်ရင်
+  ✅/⚠️ ပြမယ်။
+- **My Robots: ပြောလို့မရ / Start မရ** → PTT သို့မဟုတ် Write-to-talk
+  checkbox တစ်ခုခု ခြစ်ထားရဲ့လား စစ်ပါ (Robot mode က အဲဒါတွေနဲ့ပဲ ပြောတယ်);
+  Robot ဖြေနေချိန် ထပ်ပို့ရင် ignore ဖြစ်တာ ပုံမှန်ပါ။
 - **Myanmar text မထွက် / error** → Diagnostics box နဲ့ History ကို ကြည့်ပါ;
   model ဖိုင်တွေ ရှိမရှိ `MODELS.md` §၃ runbook နဲ့ စစ်ပါ။
 - အသေးစိတ် CLI/GUI အခြေအနေ — `PROJECT_STATE.md` §0 (handoff) နဲ့ §6

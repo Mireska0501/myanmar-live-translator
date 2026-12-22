@@ -290,6 +290,8 @@ def run_my_to_en(
     speak_source: bool = False,
     gate: Any | None = None,
     typed_queue: Any | None = None,
+    on_job_start: Callable[[], None] | None = None,
+    on_job_end: Callable[[], None] | None = None,
 ) -> None:
     """Run the MY -> EN pipeline until the source ends or ``should_stop`` is set.
 
@@ -328,10 +330,16 @@ def run_my_to_en(
     (optional) receives ``(text, translate)`` tuples from the Write-to-talk
     window: each one is queued like a final transcript (translated when
     ``translate`` is True, spoken as-is otherwise) without touching the ASR,
-    the VAD or the repetition guards.
+    the VAD or the repetition guards.  When the translator exposes
+    ``translate_raw(text)`` (My Robots mode), a typed item with
+    ``translate=False`` is sent to ``translate_raw`` instead of being spoken
+    as-is: the text goes straight to the LLM without the inbound translator.
+    ``on_job_start`` / ``on_job_end`` (optional) are called around every
+    queued job in the worker thread — the Robots mode uses them to keep the
+    mic closed (busy) while the LLM is answering and the reply is spoken.
     """
     # Bounded so a slow translator/TTS never piles up stale sentences in RAM.
-    jobs: queue.Queue[tuple[str, str] | None] = queue.Queue(maxsize=8)
+    jobs: queue.Queue[Any] = queue.Queue(maxsize=8)
     # An ASR may declare how long its transcript needs to settle after the
     # speech ends (Raj revises its tail for ~1.5 s; freococo is deterministic
     # and needs no extra wait).
@@ -346,7 +354,7 @@ def run_my_to_en(
     effective_pause = float(pause_attr) if pause_attr is not None else float(pause_sec)
     finalize_on_pause = bool(getattr(asr, "finalize_on_pause", False))
 
-    def put_job(item: tuple[str, str] | None) -> None:
+    def put_job(item: Any) -> None:
         """Queue one job, dropping the oldest when the worker is behind."""
         try:
             jobs.put_nowait(item)
@@ -398,6 +406,90 @@ def run_my_to_en(
             metrics.count_error("stream")
             emit(f"[{time.strftime('%H:%M:%S')}] stream error: {exc}")
 
+    def process_job(item: Any) -> None:
+        source_text, target_text = item[:2]
+        # Typed text from the Write-to-talk window (see typed_queue below):
+        # the user's exact words, so the repetition guards are skipped.
+        typed = bool(item[2]) if len(item) > 2 else False
+        # Robots mode: typed text with translate OFF goes straight to the LLM
+        # through translator.translate_raw() (no inbound translator).
+        raw = bool(item[3]) if len(item) > 3 else False
+        if not translate and not speak_source:
+            if window is not None and not stopping():
+                try:
+                    window.show("", target_text or source_text)
+                except Exception:
+                    pass
+            return
+        if not target_text:
+            if translator is None:
+                # Same-language run: speak the transcript itself.
+                target_text = source_text
+            else:
+                try:
+                    started = time.perf_counter()
+                    if raw and callable(getattr(translator, "translate_raw", None)):
+                        target_text = translator.translate_raw(source_text)
+                    else:
+                        target_text = translator.translate(source_text)
+                    metrics.record_stage("translate", time.perf_counter() - started)
+                except Exception as exc:
+                    metrics.count_error("translate")
+                    emit(f"[{time.strftime('%H:%M:%S')}] translation error: {exc}")
+                    return
+        if not typed:
+            target_text = collapse_repetitions(target_text)
+        if not target_text or stopping():
+            return
+        stamp = time.strftime("%H:%M:%S")
+        emit(f"[{stamp}] {target_code}: {target_text}")
+        if window is not None:
+            try:
+                window.show(target_text, source_text)
+            except Exception:
+                pass
+        if hub is not None:
+            try:
+                hub.set_text(source_text, target_text)
+            except Exception:
+                pass
+        if tts is None or (hub is None and sink is None) or stopping():
+            return
+
+        def deliver(audio: Any, rate: int) -> None:
+            if audio is None or not len(audio) or stopping():
+                return
+            pcm = _to_int16_bytes(audio)
+            publish_hub(pcm, int(rate))
+            if sink is not None:
+                try:
+                    sink.write(pcm, int(rate))
+                except Exception as exc:
+                    metrics.count_error("stream")
+                    emit(f"[{time.strftime('%H:%M:%S')}] output error: {exc}")
+
+        try:
+            stream_fn = getattr(tts, "synthesize_stream", None)
+            started = time.perf_counter()
+            timed = False
+            if callable(stream_fn):
+                # Chunked TTS (Kokoro per clause): audio starts playing
+                # before the whole sentence has been synthesized.
+                for audio, rate in stream_fn(target_text):
+                    if not timed:
+                        metrics.record_stage("tts", time.perf_counter() - started)
+                        timed = True
+                    if stopping():
+                        break
+                    deliver(audio, rate)
+            else:
+                audio, rate = tts.synthesize(target_text)
+                metrics.record_stage("tts", time.perf_counter() - started)
+                deliver(audio, rate)
+        except Exception as exc:
+            metrics.count_error("tts")
+            emit(f"[{time.strftime('%H:%M:%S')}] tts error: {exc}")
+
     def worker_loop() -> None:
         while True:
             item = jobs.get()
@@ -408,82 +500,19 @@ def run_my_to_en(
                 # User pressed Stop: discard queued work without translating,
                 # speaking or publishing.
                 continue
-            source_text, target_text = item[:2]
-            # Typed text from the Write-to-talk window (see typed_queue below):
-            # the user's exact words, so the repetition guards are skipped.
-            typed = bool(item[2]) if len(item) > 2 else False
-            if not translate and not speak_source:
-                if window is not None and not stopping():
+            if on_job_start is not None:
+                try:
+                    on_job_start()
+                except Exception:
+                    pass
+            try:
+                process_job(item)
+            finally:
+                if on_job_end is not None:
                     try:
-                        window.show("", target_text or source_text)
+                        on_job_end()
                     except Exception:
                         pass
-                continue
-            if not target_text:
-                if translator is None:
-                    # Same-language run: speak the transcript itself.
-                    target_text = source_text
-                else:
-                    try:
-                        started = time.perf_counter()
-                        target_text = translator.translate(source_text)
-                        metrics.record_stage("translate", time.perf_counter() - started)
-                    except Exception as exc:
-                        metrics.count_error("translate")
-                        emit(f"[{time.strftime('%H:%M:%S')}] translation error: {exc}")
-                        continue
-            if not typed:
-                target_text = collapse_repetitions(target_text)
-            if not target_text or stopping():
-                continue
-            stamp = time.strftime("%H:%M:%S")
-            emit(f"[{stamp}] {target_code}: {target_text}")
-            if window is not None:
-                try:
-                    window.show(target_text, source_text)
-                except Exception:
-                    pass
-            if hub is not None:
-                try:
-                    hub.set_text(source_text, target_text)
-                except Exception:
-                    pass
-            if tts is None or (hub is None and sink is None) or stopping():
-                continue
-
-            def deliver(audio: Any, rate: int) -> None:
-                if audio is None or not len(audio) or stopping():
-                    return
-                pcm = _to_int16_bytes(audio)
-                publish_hub(pcm, int(rate))
-                if sink is not None:
-                    try:
-                        sink.write(pcm, int(rate))
-                    except Exception as exc:
-                        metrics.count_error("stream")
-                        emit(f"[{time.strftime('%H:%M:%S')}] output error: {exc}")
-
-            try:
-                stream_fn = getattr(tts, "synthesize_stream", None)
-                started = time.perf_counter()
-                timed = False
-                if callable(stream_fn):
-                    # Chunked TTS (Kokoro per clause): audio starts playing
-                    # before the whole sentence has been synthesized.
-                    for audio, rate in stream_fn(target_text):
-                        if not timed:
-                            metrics.record_stage("tts", time.perf_counter() - started)
-                            timed = True
-                        if stopping():
-                            break
-                        deliver(audio, rate)
-                else:
-                    audio, rate = tts.synthesize(target_text)
-                    metrics.record_stage("tts", time.perf_counter() - started)
-                    deliver(audio, rate)
-            except Exception as exc:
-                metrics.count_error("tts")
-                emit(f"[{time.strftime('%H:%M:%S')}] tts error: {exc}")
 
     recent_loop_phrase = ""
     recent_loop_at = 0.0
@@ -538,10 +567,16 @@ def run_my_to_en(
                     # Same path as a final transcript (source language text).
                     stamp = time.strftime("%H:%M:%S")
                     emit(f"[{stamp}] {source_code}: {text}")
-                    put_job((text, "", True))
+                    put_job((text, "", True, False))
+                elif callable(getattr(translator, "translate_raw", None)):
+                    # Robots mode ("ဘာသာပြန်" OFF): the typed text goes straight
+                    # to the LLM without the inbound translator.
+                    stamp = time.strftime("%H:%M:%S")
+                    emit(f"[{stamp}] {source_code}: {text}")
+                    put_job((text, "", True, True))
                 else:
                     # Typed in the output language: speak it as-is.
-                    put_job(("", text, True))
+                    put_job(("", text, True, False))
 
         typed_thread = threading.Thread(
             target=typed_loop, daemon=True, name="typed-text"
