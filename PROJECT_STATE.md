@@ -17,9 +17,8 @@ requested feature is implemented, covered by tests (**311 passed**, ~24 s)
 and smoke-tested live in the GUI. Everything through 2026-12-23 — the
 **🤖 My Robots** mode (see §6, 2026-12-23), its 🎭 Role-play / System prompt
 field, the **🎭 3D Avatar viewer** (`avatar/`, see §6) and the **LLM mood tag
-→ avatar expression** link (uncommitted, see §6) — is implemented. The
-committed+pushed HEAD is `8b19b10` (previous push `f274567`, 2026-12-21);
-the mood-tag change is **not committed yet**. Model weights
+→ avatar expression** link (committed `9267eb8`, see §6) — is implemented. The
+committed+pushed HEAD is `9267eb8` (previous push `8b19b10`, 2026-12-23). Model weights
 and settings live in `../.cache/` (outside git) — run `MODELS.md` steps if a
 model is missing.
 
@@ -29,8 +28,8 @@ model is missing.
 | MY→EN real-time (freococo / Raj / Nara SAR → MyanmarTranslator / VoxNexus → Kokoro / Howard / Nara) | Done, live-tested | `my_pipeline.py`, `my_asr.py`, `nara_sar_asr.py` |
 | Customize Models (input/output language + language-aware ASR/translator/TTS, saved on change) | Done | `gui.py` |
 | Both Customize (EN→MY + MY→EN in parallel, two box pairs, two floating subtitle windows) | Done, smoke-tested | `gui.py` (`Session.start_both`) |
-| 🤖 My Robots (Burmese ASR → MY→EN translator → **Ollama LLM** (URL, `think=false`) → EN→MY translator → Burmese TTS; PTT / Write-to-talk input, busy = ignore; **System prompt + 🎭 Role-play text fields**, auto-saved, sent every Start; **mood tag** `[mood:happy]` → avatar expression; **no floating subtitle window**) | Done, 35 tests; role-play/avatar committed, mood tag + window/emotion tweaks uncommitted | `robots.py`, `ollama_client.py`, `gui.py`, `my_pipeline.py`, `tools/PTTWindow.swift` |
-| 🎭 3D Avatar viewer for My Robots (separate R3F/three-vrm page at `:8765/avatar/`; VRM from `.cache/avatar/*.vrm`; state via SSE `/events`; silent lip-sync from `/pcm`; **⚙️ Settings** panel: subtitle toggle (default OFF, localStorage `avatar_settings_v1`) + **🎭 model picker + `.vrm` upload** (`POST /avatar-upload`); **GUI dropdown** `🎭 Avatar model` saves `.cache/avatar_model.json`; bottom caption bar for the AI reply + heard pill; idle/listening/thinking/speaking poses + procedural hand gestures (wave / thinking hand-to-chin / talking beats / listening nod); blink/breathing; **LLM mood tag → emotion expression + head/torso/arm body language**) | Done, 16 tests; live-tested in browser; committed (mood, body language, gestures, model picker uncommitted) | `avatar/` (Vite+React+R3F+three-vrm), `avatar.py`, `web.py` (`/avatar/`, `/avatar-config`, `/avatar-assets/`, `/avatar-upload`, `/events`), `gui.py` (hooks + selector), `run.sh` (auto-build) |
+| 🤖 My Robots (Burmese ASR → MY→EN translator → **Ollama LLM** (URL, `think=false`) → EN→MY translator → Burmese TTS; PTT / Write-to-talk input, busy = ignore; **System prompt + 🎭 Role-play text fields**, auto-saved, sent every Start; **mood tag** `[mood:happy]` → avatar expression; **no floating subtitle window**) | Done, 35 tests; role-play/avatar/mood/window/gestures/picker all committed (`9267eb8`) | `robots.py`, `ollama_client.py`, `gui.py`, `my_pipeline.py`, `tools/PTTWindow.swift` |
+| 🎭 3D Avatar viewer for My Robots (separate R3F/three-vrm page at `:8765/avatar/`; VRM from `.cache/avatar/*.vrm`; state via SSE `/events`; silent lip-sync from `/pcm`; **⚙️ Settings** panel: subtitle toggle (default OFF, localStorage `avatar_settings_v1`) + **🎭 model picker + `.vrm` upload** (`POST /avatar-upload`); **GUI dropdown** `🎭 Avatar model` saves `.cache/avatar_model.json`; bottom caption bar for the AI reply + heard pill; idle/listening/thinking/speaking poses + procedural hand gestures (wave / thinking hand-to-chin / talking beats / listening nod); blink/breathing; **LLM mood tag → emotion expression + head/torso/arm body language**) | Done, 16 tests; live-tested in browser; committed (`9267eb8`) | `avatar/` (Vite+React+R3F+three-vrm), `avatar.py`, `web.py` (`/avatar/`, `/avatar-config`, `/avatar-assets/`, `/avatar-upload`, `/events`), `gui.py` (hooks + selector), `run.sh` (auto-build) |
 | Floating subtitle window (AppKit helper, 2 windows in Both mode) | Done | `ui.py`, `tools/SubtitleWindow.swift` |
 | LAN audio stream + subtitle page (`:8765`, `/pcm`, `/stream`, `/subtitle`) + avatar routes | Done | `web.py` |
 | Push-to-talk overlay (MY→EN + Customize Models with mic source; hold to talk, off by default; drag its top bar to move, position remembered) | Done, live-tested | `tools/PTTWindow.swift`, `ui.py` (`PTTOverlay`), `cli.py` (`run(gate=...)`), `my_pipeline.py` |
@@ -519,7 +518,7 @@ unreachable.
 ## 6. Recent changes (newest first)
 
 - **2026-12-23 — Avatar model picker UI + GUI selector + `.vrm` upload
-  (uncommitted)**: fresh checkouts have no `.vrm` (models are never bundled),
+  (committed `9267eb8`)**: fresh checkouts have no `.vrm` (models are never bundled),
   so the viewer can now add and switch models itself. `avatar.py`:
   `avatar_model_file()` (`.cache/avatar_model.json` next to `.cache/avatar/`),
   `load_avatar_model_choice()` / `save_avatar_model_choice(name)`,
@@ -557,9 +556,9 @@ unreachable.
   `22_settings_model_picker.png`, `23_switched_model.png`. GUI restarted
   (task `y91DqO`, 7860 OK; `on_load_robots` via gradio_client → 11 outputs,
   dropdown lists both `.vrm` files). `.cache` JSONs untouched; no
-  `.cache/avatar_model.json` created yet. **Not committed/pushed yet.**
+  `.cache/avatar_model.json` created yet. **Committed/pushed (`9267eb8`).**
 
-- **2026-12-23 — Procedural hand gestures in the avatar viewer (uncommitted,
+- **2026-12-23 — Procedural hand gestures in the avatar viewer (committed `9267eb8`,
   code only — no `.vrma` files needed)**: `avatar/src/components/Avatar.jsx`
   arm block rewritten around the forearm Z hinge (`leftLowerArm` /
   `rightLowerArm`, `leftElbowZ` / `rightElbowZ`) because the elbow X rotation
@@ -578,11 +577,10 @@ unreachable.
   rebuilt (`index-Bl729jjn.js`, 1.31 MB). Playwright checks: thinking
   (hand at chin), speaking (both palms forward), wave (open palm waving),
   happy/sad/listening unchanged, VRM 0.x model also poses correctly; 0 console
-  errors. Python tests **307 pass** (JS-only change). **Not committed/pushed
-  yet.**
+  errors. Python tests **307 pass** (JS-only change). **Committed/pushed (`9267eb8`).**
 
 - **2026-12-23 — Robots: no floating subtitle window + avatar emotion body
-  language (uncommitted)**: (1) robot mode forces `show_window=False`
+  language (committed `9267eb8`)**: (1) robot mode forces `show_window=False`
   (`on_toggle` robots branch, `Session.start` robots branch, `_run_my2en`
   robots branch) and the *Floating subtitle window* checkbox is hidden while
   the direction is `robots` (`on_direction_change` 22 → **23** outputs;
@@ -599,9 +597,9 @@ unreachable.
   relaxed-arm targets (VRM 0.x `sign` still applied). `avatar/dist` rebuilt
   (`npm run build`, 1.31 MB JS / 360 KB gzip). Tests **307 pass**; `.cache`
   JSONs verified unchanged; GUI server restarted with the new code.
-  **Not committed/pushed yet.**
+  **Committed/pushed (`9267eb8`).**
 
-- **2026-12-23 — 🤖 LLM mood tag → avatar facial expression (uncommitted)**:
+- **2026-12-23 — 🤖 LLM mood tag → avatar facial expression (committed `9267eb8`)**:
   the robot now shows emotion on the 3D avatar. `robots.py` gained
   `MOOD_INSTRUCTION` (always appended by `compose_system_prompt`, so existing
   saved prompts need no edit), `extract_mood()` (strips `[mood:happy]` /
@@ -621,7 +619,7 @@ unreachable.
   the avatar session-hook tests and the robots `_run_my2en` test). Live:
   `bonsai-2:4b` followed the instruction ("… [mood:happy]" / "… [mood:sad]")
   and the full `RobotTranslator` chain fired `on_mood("happy")` with clean
-  `ROBOT-EN` / history. **Not committed/pushed yet.**
+  `ROBOT-EN` / history. **Committed/pushed (`9267eb8`).**
 
 - **2026-12-23 — 🎭 3D Avatar viewer for My Robots (committed)**: new
   `avatar/` Vite app (React 19 + R3F 9 + three-vrm 3.x + zustand, no
