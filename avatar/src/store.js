@@ -47,6 +47,32 @@ export const useAvatarStore = create((set) => ({
   heard: "",
   speaking: false,
   settings: loadSettings(),
+  reaction: null,
+  cameraResetSeq: 0,
+  resetCamera: () => set((state) => ({ cameraResetSeq: state.cameraResetSeq + 1 })),
+  // Poke reaction: speech-bubble text (+ optional voice clip URL). The viewer
+  // drives the expression/gesture from `reaction.kind` for ~1.8 s; `emotion`
+  // (from the LLM's mood tag, tier 3) overrides the expression when set, and
+  // `source` is "canned" (instant line) or "llm" (server-written reply).
+  // Returns the new reaction id so async replies can detect a newer poke.
+  triggerReaction: (kind, text, url, extra = {}) => {
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    set({
+      reaction: {
+        id,
+        kind: String(kind || "body"),
+        text: String(text || ""),
+        url: url || null,
+        emotion: typeof extra.emotion === "string" ? extra.emotion : "",
+        source: extra.source === "llm" ? "llm" : "canned",
+      },
+    });
+    return id;
+  },
+  clearReaction: (id) =>
+    set((state) =>
+      state.reaction && state.reaction.id === id ? { reaction: null } : state
+    ),
   setSpeaking: (speaking) => set({ speaking }),
   setConnected: (connected) => set({ connected }),
   setSetting: (key, value) =>

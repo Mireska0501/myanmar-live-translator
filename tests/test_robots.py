@@ -344,6 +344,30 @@ def test_robot_translator_reset_and_close():
     assert robot._translator_in is None and robot._translator_out is None
 
 
+def test_active_translator_registry_and_shared_translate_out():
+    tin = _FakeTranslator({})
+    tout = _FakeTranslator({"Hello.": "မင်္ဂလာပါ။"})
+    robot = RobotTranslator(
+        client=_FakeChat([]), translator_in_obj=tin, translator_out_obj=tout
+    )
+    previous = robots.active_translator()
+    try:
+        robots.set_active_translator(None)
+        assert robots.active_translator() is None
+        # A session registers itself once its translators are loaded.
+        robot.load()
+        assert robots.active_translator() is robot
+        # Other features (avatar LLM poke replies) translate through it.
+        assert robot.translate_out_shared("Hello.") == "မင်္ဂလာပါ။"
+        assert tout.calls == ["Hello."]
+        robot.close()
+        assert robots.active_translator() is None
+        # Closed translator: shared call returns "" instead of reloading.
+        assert robot.translate_out_shared("Hello.") == ""
+    finally:
+        robots.set_active_translator(previous)
+
+
 # --- my_pipeline hooks (raw typed text + job callbacks) --------------------
 
 
@@ -822,6 +846,46 @@ def test_robots_handlers_save_and_check_ollama(monkeypatch):
     )
     assert "choices" not in model_update
     assert "⚠️" in note_update["value"]
+
+
+def test_avatar_model_delete_handler_requires_confirm(monkeypatch):
+    _patch_devices(monkeypatch)
+    names = ["a.vrm", "b.vrm"]
+    removed = []
+
+    def fake_delete(name):
+        if name == "boom.vrm":
+            raise gui.AvatarUploadError("write_failed", "ဖျက်မရပါ")
+        removed.append(name)
+        names.remove(name)
+        return name
+
+    monkeypatch.setattr(gui, "avatar_model_names", lambda: list(names))
+    monkeypatch.setattr(
+        gui,
+        "avatar_config",
+        lambda: {"model": "/avatar-assets/a.vrm", "name": "a.vrm", "models": []},
+    )
+    monkeypatch.setattr(gui, "delete_avatar_model", fake_delete)
+    by_name, _ = _ui_handlers()
+
+    # Not confirmed -> nothing deleted, warning note.
+    dropdown, confirm, note = by_name["on_delete_avatar_model"]("b.vrm", False)
+    assert removed == []
+    assert dropdown["value"] == "b.vrm"
+    assert "checkbox" in note["value"]
+
+    # Confirmed -> deleted, checkbox reset, list refreshed.
+    dropdown, confirm, note = by_name["on_delete_avatar_model"]("b.vrm", True)
+    assert removed == ["b.vrm"]
+    assert dropdown["choices"] == ["a.vrm"] and dropdown["value"] == "a.vrm"
+    assert confirm["value"] is False
+    assert "ဖျက်ပြီး" in note["value"]
+
+    # Failure -> warning, checkbox reset.
+    dropdown, confirm, note = by_name["on_delete_avatar_model"]("boom.vrm", True)
+    assert confirm["value"] is False
+    assert "⚠️" in note["value"] and "ဖျက်မရပါ" in note["value"]
 
 
 def test_load_robots_restores_saved_selection(monkeypatch):

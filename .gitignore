@@ -18,3 +18,6 @@ raj-0.6b-gguf/
 .env.*
 avatar/node_modules/
 avatar/dist/
+dist/
+build/
+*.egg-info/

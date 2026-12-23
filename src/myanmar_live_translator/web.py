@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote
 
-from . import avatar, metrics
+from . import avatar, avatar_poke, metrics
 from .tts import HowardSpeaker, SAMPLE_RATE
 
 # Content types for the avatar viewer (``/avatar/...``) and its model files
@@ -40,6 +40,8 @@ CONTENT_TYPES = {
     ".gltf": "model/gltf+json",
     ".bin": "application/octet-stream",
     ".fbx": "application/octet-stream",
+    ".wav": "audio/wav",
+    ".mp3": "audio/mpeg",
 }
 AVATAR_ASSET_SUFFIXES = frozenset(
     {".vrm", ".vrma", ".glb", ".gltf", ".bin", ".fbx", ".png", ".jpg", ".jpeg", ".webp"}
@@ -363,6 +365,12 @@ class StreamHandler(BaseHTTPRequestHandler):
         if path == "/avatar-upload":
             self._avatar_upload(query)
             return
+        if path == "/avatar-delete":
+            self._avatar_delete(query)
+            return
+        if path == "/avatar-poke":
+            self._avatar_poke(query)
+            return
         length = 0
         try:
             length = int(self.headers.get("Content-Length", "0"))
@@ -420,6 +428,52 @@ class StreamHandler(BaseHTTPRequestHandler):
             )
             return
         self._json({"ok": True, **model, "config": avatar.avatar_config()})
+
+    def _avatar_delete(self, query: str) -> None:
+        """POST /avatar-delete?name=<file.vrm> — remove a model from .cache/avatar."""
+        params = parse_qs(query)
+        name = (params.get("name") or [""])[0]
+        try:
+            removed = avatar.delete_avatar_model(name)
+        except avatar.AvatarUploadError as exc:
+            status = {
+                "bad_name": 400,
+                "bad_type": 400,
+                "missing": 404,
+                "write_failed": 500,
+            }.get(exc.code, 400)
+            self._json_status(
+                status, {"ok": False, "code": exc.code, "error": exc.message}
+            )
+            return
+        self._json({"ok": True, "name": removed, "config": avatar.avatar_config()})
+
+    def _avatar_poke(self, query: str) -> None:
+        """POST /avatar-poke?kind=<head|face|body> — in-character LLM reaction.
+
+        Tier 3 of the viewer's poke reactions: the viewer shows the canned
+        bubble + clip at once and asks here for a smarter reply; the Ollama
+        model from the My Robots settings writes one short Burmese sentence
+        (optionally with a cached TTS voice clip).  Soft failures return
+        HTTP 200 with ``{"ok": false, "code": ...}`` so the viewer keeps the
+        canned reaction; while the robot is thinking the poke is skipped so
+        it never competes with the robot's own LLM turn.
+        """
+        kind = ((parse_qs(query).get("kind") or [""])[0]).strip().lower()
+        if kind not in avatar_poke.POKE_KINDS:
+            self._json_status(
+                400,
+                {"ok": False, "code": "bad_kind", "error": "unknown poke kind"},
+            )
+            return
+        if avatar.avatar_state.snapshot().get("mode") == "thinking":
+            self._json({"ok": False, "code": "busy", "error": "robot is thinking"})
+            return
+        try:
+            result = avatar_poke.poke_reply(kind)
+        except Exception as exc:  # noqa: BLE001 - never break the server
+            result = {"ok": False, "code": "error", "error": str(exc)}
+        self._json(result)
 
     def _html(self, body: str) -> None:
         encoded = body.encode("utf-8")
@@ -527,6 +581,22 @@ class StreamHandler(BaseHTTPRequestHandler):
         if not self._send_file(avatar.AVATAR_ASSETS, name, "no-cache"):
             self._not_found()
 
+    def _avatar_voice(self, relative: str) -> None:
+        """Generated reaction voice clips from ``.cache/avatar/voice``."""
+        name = unquote(relative)
+        suffix = Path(name).suffix.lower()
+        if (
+            suffix not in avatar.AVATAR_VOICE_SUFFIXES
+            or "/" in name
+            or "\\" in name
+            or name in {"", ".", ".."}
+            or name.startswith(".")
+        ):
+            self._not_found()
+            return
+        if not self._send_file(avatar.avatar_voice_dir(), name, "no-cache"):
+            self._not_found()
+
     def _events(self) -> None:
         """Server-sent events: the avatar state, pushed on every change."""
         subscriber = avatar.avatar_state.subscribe()
@@ -589,13 +659,29 @@ class StreamHandler(BaseHTTPRequestHandler):
         if path.startswith("/avatar-assets/"):
             self._avatar_asset(path[len("/avatar-assets/") :])
             return
+        if path.startswith("/avatar-voice/"):
+            self._avatar_voice(path[len("/avatar-voice/") :])
+            return
         if path == "/events":
             self._events()
             return
         self._not_found()
 
     def _pcm_stream(self) -> None:
-        """Low-latency path: raw s16le PCM for the browser's Web Audio queue."""
+        """Low-latency path: raw s16le PCM for the browser's Web Audio queue.
+
+        ``?rate=1`` skips the speed (``atempo``) stage.  The avatar viewer's
+        silent lip-sync uses it so the mouth follows the original-speed TTS
+        that the Mac speakers / virtual mic play — plain ``/pcm`` stays sped
+        up for the LAN player (``speed`` slider).
+        """
+        query = self.path.split("?", 1)[1] if "?" in self.path else ""
+        original_rate = (parse_qs(query).get("rate") or [""])[0].strip().lower() in {
+            "1",
+            "raw",
+            "original",
+            "true",
+        }
         subscriber = self.hub.subscribe()
         self.close_connection = True
         self.send_response(200)
@@ -604,7 +690,7 @@ class StreamHandler(BaseHTTPRequestHandler):
         self.send_header("Connection", "close")
         self.end_headers()
 
-        if self.hub.speed == 1.0:
+        if self.hub.speed == 1.0 or original_rate:
             try:
                 while True:
                     pcm = self.hub.next_chunk(subscriber)

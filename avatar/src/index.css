@@ -283,6 +283,50 @@ body {
   line-height: 1.4;
 }
 
+.model-row {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.model-row .model-select,
+.model-row .model-empty {
+  flex: 1;
+  min-width: 0;
+}
+
+.model-delete-btn {
+  flex: none;
+  width: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 10px;
+  background: rgba(150, 50, 50, 0.35);
+  border: 1px solid rgba(255, 150, 150, 0.35);
+  color: #ffd7d7;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 0.2s ease, border-color 0.2s ease;
+}
+
+.model-delete-btn:hover:not(:disabled) {
+  background: rgba(185, 60, 60, 0.65);
+  border-color: rgba(255, 170, 170, 0.7);
+}
+
+.model-delete-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.model-delete-btn:focus-visible {
+  outline: 2px solid rgba(255, 170, 170, 0.85);
+  outline-offset: 1px;
+}
+
 .model-empty {
   color: #8ea6c0;
   text-align: center;
@@ -454,6 +498,96 @@ body {
   }
   .heard-pill {
     font-size: 12.5px;
+  }
+}
+
+/* ---- poke reaction speech bubble ---- */
+.poke-bubble {
+  position: absolute;
+  left: 50%;
+  top: 8%; /* fallback; ReactionBubble.jsx pins it just above the head */
+  transform: translateX(-50%);
+  max-width: min(78vw, 520px);
+  padding: 9px 18px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(130, 170, 210, 0.45);
+  color: #12212e;
+  font-size: clamp(15px, 2vw, 20px);
+  font-weight: 600;
+  line-height: 1.5;
+  text-align: center;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  pointer-events: none;
+  z-index: 3;
+  animation: poke-pop 0.24s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+
+/* LLM-written poke reply (tier 3): warm tint so it reads as a "smarter" line. */
+.poke-bubble.poke-llm {
+  background: rgba(255, 252, 244, 0.97);
+  border-color: rgba(255, 186, 92, 0.85);
+}
+
+.poke-bubble.poke-llm::after {
+  background: rgba(255, 252, 244, 0.97);
+  border-right-color: rgba(255, 186, 92, 0.85);
+  border-bottom-color: rgba(255, 186, 92, 0.85);
+}
+
+.poke-bubble::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -7px;
+  width: 14px;
+  height: 14px;
+  background: rgba(255, 255, 255, 0.94);
+  border-right: 1px solid rgba(130, 170, 210, 0.45);
+  border-bottom: 1px solid rgba(130, 170, 210, 0.45);
+  transform: translateX(-50%) rotate(45deg);
+}
+
+@keyframes poke-pop {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(10px) scale(0.82);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
+  }
+}
+
+/* ---- camera drag hint (fades in, auto-hides from App after 7 s) ---- */
+.camera-hint {
+  position: absolute;
+  left: 50%;
+  top: 16px;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 140px);
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(12, 19, 28, 0.78);
+  border: 1px solid rgba(160, 200, 255, 0.22);
+  color: #cfe0f2;
+  font-size: 12.5px;
+  line-height: 1.4;
+  text-align: center;
+  pointer-events: none;
+  z-index: 2;
+  backdrop-filter: blur(8px);
+  animation: hint-in 0.35s ease-out;
+}
+
+@keyframes hint-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
   }
 }
 

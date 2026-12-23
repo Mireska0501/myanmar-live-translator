@@ -19,9 +19,11 @@ from typing import Any
 
 from .asr import Transcriber
 from .avatar import (
+    AvatarUploadError,
     avatar_config,
     avatar_model_names,
     avatar_state,
+    delete_avatar_model,
     save_avatar_model_choice,
 )
 from .capture import (
@@ -1492,7 +1494,10 @@ class Session:
                     self.robot_en = text
                 elif code == "robot-my":
                     self.robot_my = text
-                    avatar_state.update(text=text)
+                    # The reply text arrives right before TTS starts: switch
+                    # the avatar from thinking to speaking so its pose follows
+                    # the voice (the lips are driven by the /pcm audio).
+                    avatar_state.update(text=text, mode="speaking")
                 elif code == "my":
                     self.robot_user = text
                     avatar_state.update(heard=text)
@@ -3624,6 +3629,36 @@ def build_ui() -> Any:
         value = str(current or "") if str(current or "") in names else (chosen or None)
         return gr.update(choices=names, value=value)
 
+    def on_delete_avatar_model(name: Any, confirmed: Any) -> tuple[Any, Any, Any]:
+        """🗑 delete the selected ``.vrm`` (only when the confirm box is ticked)."""
+        names = avatar_model_names()
+        chosen = avatar_config()["name"] or ""
+        selected = str(name or "")
+        value = selected if selected in names else (chosen or None)
+        if not confirmed:
+            return (
+                gr.update(choices=names, value=value),
+                gr.update(),
+                gr.update(
+                    value="⚠️ ဖျက်ဖို့ **အတည်ပြု checkbox** ကို အရင်ခြစ်ပါ (ဖိုင်ကို အပြီးဖျက်မယ်)"
+                ),
+            )
+        try:
+            removed = delete_avatar_model(selected)
+        except AvatarUploadError as exc:
+            return (
+                gr.update(choices=names, value=value),
+                gr.update(value=False),
+                gr.update(value=f"⚠️ {exc.message}"),
+            )
+        fresh_names = avatar_model_names()
+        fresh_chosen = avatar_config()["name"] or ""
+        return (
+            gr.update(choices=fresh_names, value=fresh_chosen or None),
+            gr.update(value=False),
+            gr.update(value=f"🗑 `{removed}` ဖျက်ပြီး"),
+        )
+
     def on_clear_robot() -> tuple[Any, ...]:
         """🧹 button: clear the conversation history and robot boxes."""
         session.clear_robot_history()
@@ -3833,6 +3868,13 @@ def build_ui() -> Any:
                     allow_custom_value=False,
                 )
                 robots_avatar_refresh_btn = gr.Button("🔄 ဖိုင်စာရင်း ပြန်စစ်", size="sm")
+            with gr.Row():
+                robots_avatar_confirm = gr.Checkbox(
+                    value=False,
+                    label="🗑 ရွေးထားတဲ့ model ဖိုင်ကို အပြီးဖျက်မှာ သေချာပါတယ်",
+                )
+                robots_avatar_delete_btn = gr.Button("🗑 ရွေးထားတဲ့ model ဖျက်", size="sm")
+            robots_avatar_note = gr.Markdown("")
             gr.Markdown(
                 "🎭 **Avatar model:** `.cache/avatar/` ထဲက `.vrm` ဖိုင်တွေပါ — "
                 "မရှိသေးရင် (repo အသစ်မှာ model မပါဘူး) browser ရဲ့ "
@@ -4141,6 +4183,11 @@ def build_ui() -> Any:
             on_refresh_avatar_models,
             inputs=[robots_avatar],
             outputs=[robots_avatar],
+        )
+        robots_avatar_delete_btn.click(
+            on_delete_avatar_model,
+            inputs=[robots_avatar, robots_avatar_confirm],
+            outputs=[robots_avatar, robots_avatar_confirm, robots_avatar_note],
         )
         for robot_picker in robot_pickers:
             robot_picker.change(

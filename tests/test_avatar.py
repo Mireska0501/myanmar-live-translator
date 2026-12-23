@@ -1,13 +1,23 @@
 import http.client
 import json
+import os
 import queue
 import urllib.error
 import urllib.request
+import wave
 from contextlib import contextmanager
+from pathlib import Path
 
 import pytest
 
-from myanmar_live_translator import avatar, web
+from myanmar_live_translator import (
+    avatar,
+    avatar_poke,
+    avatar_voice,
+    ollama_client,
+    robots,
+    web,
+)
 from myanmar_live_translator.avatar import avatar_state
 from myanmar_live_translator.gui import Session, _web_markdown
 
@@ -93,7 +103,10 @@ def test_avatar_state_reset_and_slow_subscriber_keeps_newest():
 def test_avatar_config_picks_default_and_env(tmp_path, monkeypatch):
     monkeypatch.setattr(avatar, "AVATAR_ASSETS", tmp_path)
     monkeypatch.delenv("AVATAR_MODEL", raising=False)
-    assert avatar.avatar_config() == {"model": None, "name": None, "models": []}
+    config = avatar.avatar_config()
+    assert config["model"] is None and config["name"] is None and config["models"] == []
+    assert config["voice"]["available"] == 0
+    assert set(config["voice"]["kinds"]) == {"head", "face", "body"}
 
     (tmp_path / "b.vrm").write_bytes(b"b")
     (tmp_path / "a.vrm").write_bytes(b"a")
@@ -186,6 +199,67 @@ def test_add_avatar_model_validates_and_stores(tmp_path, monkeypatch):
     assert not (assets / "big.vrm").exists()
 
 
+def test_delete_avatar_model_removes_file_and_clears_saved_choice(tmp_path, monkeypatch):
+    assets = tmp_path / "avatar"
+    assets.mkdir()
+    (assets / "a.vrm").write_bytes(b"glTF-a")
+    (assets / "b.vrm").write_bytes(b"glTF-b")
+    monkeypatch.setattr(avatar, "AVATAR_ASSETS", assets)
+    assert avatar.save_avatar_model_choice("b.vrm") == "b.vrm"
+
+    assert avatar.delete_avatar_model("b.vrm") == "b.vrm"
+    assert not (assets / "b.vrm").exists()
+    assert avatar.load_avatar_model_choice() == ""
+    assert avatar.avatar_config()["name"] == "a.vrm"
+
+    with pytest.raises(avatar.AvatarUploadError) as info:
+        avatar.delete_avatar_model("b.vrm")
+    assert info.value.code == "missing"
+    for bad_name, code in (
+        ("../a.vrm", "bad_name"),
+        ("sub/a.vrm", "bad_name"),
+        (".hidden.vrm", "bad_name"),
+        ("a.txt", "bad_type"),
+    ):
+        with pytest.raises(avatar.AvatarUploadError) as info:
+            avatar.delete_avatar_model(bad_name)
+        assert info.value.code == code
+    assert (assets / "a.vrm").exists()
+
+
+def test_avatar_delete_http_route(tmp_path, monkeypatch):
+    assets = tmp_path / "avatar"
+    monkeypatch.setattr(avatar, "AVATAR_ASSETS", assets)
+    monkeypatch.delenv("AVATAR_MODEL", raising=False)
+
+    def post(port, query, body=b""):
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        try:
+            connection.request("POST", f"/avatar-delete?{query}", body=body)
+            response = connection.getresponse()
+            payload = json.loads(response.read().decode("utf-8"))
+            return response.status, payload
+        finally:
+            connection.close()
+
+    with _server() as (_, port):
+        avatar.add_avatar_model("hero.vrm", b"glTF-hero")
+        avatar.add_avatar_model("second.vrm", b"glTF-second")
+        status, payload = post(port, "name=hero.vrm")
+        assert status == 200 and payload["ok"] is True
+        assert payload["name"] == "hero.vrm"
+        assert [item["name"] for item in payload["config"]["models"]] == ["second.vrm"]
+        assert not (assets / "hero.vrm").exists()
+
+        status, payload = post(port, "name=hero.vrm")
+        assert status == 404 and payload["code"] == "missing"
+        status, payload = post(port, "name=..%2Fsecond.vrm")
+        assert status == 400 and payload["code"] == "bad_name"
+        status, payload = post(port, "name=notes.txt")
+        assert status == 400 and payload["code"] == "bad_type"
+        assert (assets / "second.vrm").exists()
+
+
 def test_avatar_upload_http_route(tmp_path, monkeypatch):
     assets = tmp_path / "avatar"
     monkeypatch.setattr(avatar, "AVATAR_ASSETS", assets)
@@ -234,6 +308,488 @@ def test_avatar_upload_http_route(tmp_path, monkeypatch):
         status, payload = post(port, "name=empty.vrm", b"")
         assert status == 400 and payload["code"] == "empty"
         assert not (tmp_path / "evil.vrm").exists()
+
+
+# --- Reaction voice clips ---------------------------------------------------
+
+
+def test_voice_manifest_lists_generated_clips(tmp_path, monkeypatch):
+    assets = tmp_path / "avatar"
+    monkeypatch.setattr(avatar, "AVATAR_ASSETS", assets)
+    monkeypatch.delenv("AVATAR_MODEL", raising=False)
+    voice = assets / "voice"
+    voice.mkdir(parents=True)
+    (voice / "head_01.wav").write_bytes(b"RIFF-head")
+    (voice / "face_02.mp3").write_bytes(b"ID3-face")
+
+    manifest = avatar.voice_manifest()
+    assert manifest["available"] == 2
+    head = manifest["kinds"]["head"]
+    assert [item["id"] for item in head] == ["head_01", "head_02"]
+    assert head[0]["url"] == "/avatar-voice/head_01.wav"
+    assert head[0]["text"] == avatar.AVATAR_REACTION_LINES["head"][0]["text"]
+    assert head[1]["url"] is None
+    face = manifest["kinds"]["face"]
+    assert [item["url"] for item in face] == [None, "/avatar-voice/face_02.mp3"]
+    assert all(item["url"] is None for item in manifest["kinds"]["body"])
+    assert avatar.avatar_config()["voice"] == manifest
+    assert avatar.avatar_voice_dir() == voice
+
+
+def test_avatar_voice_http_route(tmp_path, monkeypatch):
+    assets = tmp_path / "avatar"
+    voice = assets / "voice"
+    voice.mkdir(parents=True)
+    (voice / "head_01.wav").write_bytes(b"RIFF-wav-bytes")
+    (voice / "face_01.mp3").write_bytes(b"ID3-mp3")
+    (voice / "notes.txt").write_text("nope")
+    (voice / ".hidden.wav").write_bytes(b"hidden")
+    (voice / "sub").mkdir()
+    (voice / "sub" / "x.wav").write_bytes(b"nested")
+    (assets / "avatar_model.json").write_text('{"model": "a.vrm"}')
+    monkeypatch.setattr(avatar, "AVATAR_ASSETS", assets)
+    monkeypatch.delenv("AVATAR_MODEL", raising=False)
+
+    with _server() as (_, port):
+        status, headers, body = _get(port, "/avatar-voice/head_01.wav")
+        assert status == 200
+        assert headers.get_content_type() == "audio/wav"
+        assert body == b"RIFF-wav-bytes"
+        assert headers["Cache-Control"] == "no-cache"
+
+        status, headers, body = _get(port, "/avatar-voice/face_01.mp3")
+        assert status == 200
+        assert headers.get_content_type() == "audio/mpeg"
+        assert body == b"ID3-mp3"
+
+        status, _, body = _get(port, "/avatar-config")
+        manifest = json.loads(body)["voice"]
+        assert manifest["available"] == 2
+        assert manifest["kinds"]["head"][0]["url"] == "/avatar-voice/head_01.wav"
+        assert manifest["kinds"]["face"][0]["url"] == "/avatar-voice/face_01.mp3"
+
+        for path in (
+            "/avatar-voice/",
+            "/avatar-voice/missing.wav",
+            "/avatar-voice/notes.txt",
+            "/avatar-voice/.hidden.wav",
+            "/avatar-voice/sub%2Fx.wav",
+            "/avatar-voice/..%2Favatar_model.json",
+        ):
+            with pytest.raises(urllib.error.HTTPError) as info:
+                _get(port, path)
+            assert info.value.code == 404
+
+
+def test_generate_voice_pack_writes_wavs_with_fake_tts(tmp_path, monkeypatch):
+    assets = tmp_path / "avatar"
+    monkeypatch.setattr(avatar, "AVATAR_ASSETS", assets)
+    calls = []
+
+    def fake_synth(text):
+        calls.append(text)
+        return b"\x01\x00\x02\x00" * 50, 24000
+
+    monkeypatch.setattr(avatar_voice, "_synth_nara", fake_synth)
+    monkeypatch.setattr(avatar_voice, "_synth_howard", fake_synth)
+    logs = []
+    expected = [
+        line["id"] for lines in avatar.AVATAR_REACTION_LINES.values() for line in lines
+    ]
+    written = avatar_voice.generate_voice_pack("nara", log=logs.append)
+    assert [path.name for path in written] == [f"{clip_id}.wav" for clip_id in expected]
+    assert calls == [
+        line["text"] for lines in avatar.AVATAR_REACTION_LINES.values() for line in lines
+    ]
+    for path in written:
+        assert path.parent == assets / "voice"
+        with wave.open(str(path), "rb") as clip:
+            assert (clip.getnchannels(), clip.getsampwidth(), clip.getframerate()) == (
+                1,
+                2,
+                24000,
+            )
+            assert clip.getnframes() == 100
+    assert any("skip" not in line for line in logs)
+
+    # Existing clips are skipped unless force=True.
+    calls.clear()
+    assert avatar_voice.generate_voice_pack("nara", log=logs.append) == []
+    assert calls == []
+    (assets / "voice" / "head_01.wav").write_bytes(b"old")
+    again = avatar_voice.generate_voice_pack("nara", force=True, log=logs.append)
+    assert len(again) == len(expected) and len(calls) == len(expected)
+    with wave.open(str(assets / "voice" / "head_01.wav"), "rb") as clip:
+        assert clip.getnframes() == 100
+
+    with pytest.raises(ValueError):
+        avatar_voice.generate_voice_pack("bogus", log=logs.append)
+
+    # CLI entry point: --tts / --force are forwarded.
+    seen = {}
+    monkeypatch.setattr(
+        avatar_voice,
+        "generate_voice_pack",
+        lambda tts="nara", force=False, log=print: seen.update(tts=tts, force=force) or [],
+    )
+    assert avatar_voice.main(["--tts", "howard", "--force"]) == 0
+    assert seen == {"tts": "howard", "force": True}
+
+
+# --- Tier 3: LLM poke replies -----------------------------------------------
+
+
+def test_poke_settings_reads_robots_file_and_defaults(tmp_path, monkeypatch):
+    assets = tmp_path / "avatar"
+    monkeypatch.setattr(avatar, "AVATAR_ASSETS", assets)
+    defaults = avatar_poke.poke_settings()
+    assert defaults["url"] == ollama_client.DEFAULT_URL
+    assert defaults["model"] == ollama_client.DEFAULT_MODEL
+    assert defaults["prompt"] == robots.DEFAULT_PROMPT
+    assert defaults["roleplay"] == ""
+    assert defaults["translator_out"] == avatar_poke.DEFAULT_TRANSLATOR_OUT
+
+    (tmp_path / "robots_models.json").write_text(
+        json.dumps(
+            {
+                "url": "http://192.168.1.3:11434",
+                "model": "bonsai-2:4b",
+                "prompt": "You are a cat-eared doctor.",
+                "roleplay": "You are Nyan, a shy cat girl.",
+                "translator_out": "myanmar",
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert avatar_poke.poke_settings() == {
+        "url": "http://192.168.1.3:11434",
+        "model": "bonsai-2:4b",
+        "prompt": "You are a cat-eared doctor.",
+        "roleplay": "You are Nyan, a shy cat girl.",
+        "translator_out": "myanmar",
+    }
+    assert avatar_poke.poke_settings_file() == tmp_path / "robots_models.json"
+
+    # Broken / non-dict files fall back to the defaults.
+    (tmp_path / "robots_models.json").write_text("not json", encoding="utf-8")
+    assert avatar_poke.poke_settings()["url"] == ollama_client.DEFAULT_URL
+    (tmp_path / "robots_models.json").write_text("[]", encoding="utf-8")
+    assert avatar_poke.poke_settings()["model"] == ollama_client.DEFAULT_MODEL
+
+
+def test_clean_poke_reply_and_finalize_burmese():
+    text, mood = avatar_poke.clean_poke_reply("Avatar: **မင်္ဂလာပါ** [mood:relaxed]")
+    assert text == "မင်္ဂလာပါ" and mood == "relaxed"
+    text, mood = avatar_poke.clean_poke_reply(
+        "<think>hmm</think> ဘာလဲ ခင်ဗျာ? [mood:surprised]"
+    )
+    assert text == "ဘာလဲ ခင်ဗျာ?" and mood == "surprised"
+    # English replies (the normal case — translated afterwards) are kept.
+    text, mood = avatar_poke.clean_poke_reply('  "Oh! You startled me." [mood:happy]')
+    assert text == "Oh! You startled me." and mood == "happy"
+    # Only the first non-empty line is used; the mood may sit on a later line.
+    text, mood = avatar_poke.clean_poke_reply("Hey! That tickles.\n[ mood = angry ]")
+    assert text == "Hey! That tickles." and mood == "angry"
+    # Nothing usable -> empty text (canned line stays).
+    assert avatar_poke.clean_poke_reply("") == ("", "neutral")
+    assert avatar_poke.clean_poke_reply("   [mood:sad]  ") == ("", "sad")
+    assert avatar_poke.clean_poke_reply("*** ---") == ("", "neutral")
+    # Long replies are cut at a word boundary with an ellipsis.
+    text, mood = avatar_poke.clean_poke_reply("hello world " * 40 + "[mood:happy]")
+    assert mood == "happy"
+    assert len(text) <= avatar_poke.POKE_MAX_CHARS + 1 and text.endswith("…")
+
+    assert avatar_poke.finalize_poke_burmese("  \"မင်္ဂလာပါ\"  ") == "မင်္ဂလာပါ"
+    assert avatar_poke.finalize_poke_burmese("Hello there") == ""
+    assert avatar_poke.finalize_poke_burmese("") == ""
+
+
+def test_poke_reply_llm_translate_and_voice_cache(tmp_path, monkeypatch):
+    assets = tmp_path / "avatar"
+    monkeypatch.setattr(avatar, "AVATAR_ASSETS", assets)
+    monkeypatch.delenv("AVATAR_POKE_LLM", raising=False)
+    monkeypatch.delenv("AVATAR_POKE_TTS", raising=False)
+    monkeypatch.setattr(robots, "active_translator", lambda: None)
+    settings = {
+        "url": "http://127.0.0.1:11434",
+        "model": "m",
+        "prompt": "You are a doctor.",
+        "roleplay": "Speak like a shy cat girl.",
+        "translator_out": "voxnexus",
+    }
+
+    class FakeClient:
+        def __init__(self, reply):
+            self.reply = reply
+            self.calls = []
+
+        def chat(self, messages, **kwargs):
+            self.calls.append(messages)
+            return self.reply
+
+    class FakeTranslator:
+        def __init__(self, reply):
+            self.reply = reply
+            self.calls = []
+
+        def translate(self, text):
+            self.calls.append(text)
+            return self.reply
+
+    synth_calls = []
+
+    def fake_synth(text):
+        synth_calls.append(text)
+        return b"\x01\x00" * 40, 24000
+
+    client = FakeClient('  "Oh! You startled me." [mood:surprised]\nsecond line ignored')
+    translator = FakeTranslator("ဟယ်! လန့်သွားတယ်")
+    result = avatar_poke.poke_reply(
+        "head",
+        settings=settings,
+        client=client,
+        synth=fake_synth,
+        translator=translator,
+    )
+    assert result["ok"] is True and result["kind"] == "head"
+    assert result["en"] == "Oh! You startled me."
+    assert result["text"] == "ဟယ်! လန့်သွားတယ်"
+    assert result["emotion"] == "surprised"
+    assert result["voice"] is True and result["url"].startswith("/avatar-voice/poke-")
+    assert result["url"].endswith(".wav")
+    assert translator.calls == ["Oh! You startled me."]
+    assert synth_calls == ["ဟယ်! လန့်သွားတယ်"]
+    clip = assets / "voice" / Path(result["url"]).name
+    assert clip.is_file()
+    with wave.open(str(clip), "rb") as wav:
+        assert (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) == (1, 2, 24000)
+        assert wav.getnframes() == 40
+
+    messages = client.calls[0]
+    assert [m["role"] for m in messages] == ["system", "user"]
+    system = messages[0]["content"]
+    assert "You are a doctor." in system
+    assert "Speak like a shy cat girl." in system
+    assert avatar_poke.POKE_INSTRUCTION in system
+    assert robots.MOOD_INSTRUCTION in system
+    assert "top of the head" in messages[1]["content"]
+    assert "English" in messages[1]["content"]
+
+    # Same reply -> cached clip, no second synthesis; poke clips are not part
+    # of the canned voice manifest.
+    again = avatar_poke.poke_reply(
+        "head",
+        settings=settings,
+        client=client,
+        synth=fake_synth,
+        translator=translator,
+    )
+    assert again["url"] == result["url"]
+    assert synth_calls == ["ဟယ်! လန့်သွားတယ်"]
+    assert avatar.voice_manifest()["available"] == 0
+
+    # A Burmese reply straight from the model skips the translator.
+    direct_tr = FakeTranslator("should not be used")
+    out = avatar_poke.poke_reply(
+        "face",
+        settings=settings,
+        client=FakeClient("ရှက်သွားတယ် နော် [mood:happy]"),
+        synth=fake_synth,
+        translator=direct_tr,
+    )
+    assert out["ok"] is True and out["text"] == "ရှက်သွားတယ် နော်"
+    assert out["emotion"] == "happy" and direct_tr.calls == []
+
+    # The running robot session's EN→MY translator is reused when present.
+    class FakeRobot:
+        def __init__(self):
+            self.shared = []
+
+        def translate_out_shared(self, text):
+            self.shared.append(text)
+            return "မနှောက်ပါနဲ့ဦး"
+
+    fake_robot = FakeRobot()
+    monkeypatch.setattr(robots, "active_translator", lambda: fake_robot)
+    out = avatar_poke.poke_reply(
+        "body",
+        settings=settings,
+        client=FakeClient("Hey, stop poking me! [mood:angry]"),
+        synth=fake_synth,
+    )
+    assert out["ok"] is True and out["text"] == "မနှောက်ပါနဲ့ဦး"
+    assert fake_robot.shared == ["Hey, stop poking me!"]
+
+    # Only the newest POKE_VOICE_KEEP generated clips are kept.
+    monkeypatch.setattr(avatar_poke, "POKE_VOICE_KEEP", 2)
+    for index in range(4):
+        out = avatar_poke.poke_reply(
+            "body",
+            settings=settings,
+            client=FakeClient(f"Reply number {index} [mood:angry]"),
+            synth=fake_synth,
+            translator=FakeTranslator(f"တုံ့ပြန်ချက် {index}"),
+        )
+        assert out["ok"] and out["voice"]
+        generated = assets / "voice" / Path(out["url"]).name
+        os.utime(generated, (2000 + index, 2000 + index))
+    assert len(list((assets / "voice").glob("poke-*.wav"))) == 2
+
+
+def test_poke_reply_error_paths_and_switches(tmp_path, monkeypatch):
+    assets = tmp_path / "avatar"
+    monkeypatch.setattr(avatar, "AVATAR_ASSETS", assets)
+    monkeypatch.delenv("AVATAR_POKE_LLM", raising=False)
+    monkeypatch.delenv("AVATAR_POKE_TTS", raising=False)
+    monkeypatch.setattr(robots, "active_translator", lambda: None)
+    settings = {
+        "url": "http://127.0.0.1:11434",
+        "model": "m",
+        "prompt": "",
+        "roleplay": "",
+        "translator_out": "voxnexus",
+    }
+
+    class FixedClient:
+        def __init__(self, reply):
+            self.reply = reply
+
+        def chat(self, messages, **kwargs):
+            return self.reply
+
+    class FixedTranslator:
+        def __init__(self, reply=None, boom=False):
+            self.reply = reply
+            self.boom = boom
+
+        def translate(self, text):
+            if self.boom:
+                raise RuntimeError("translator down")
+            return self.reply
+
+    class BoomClient:
+        def chat(self, messages, **kwargs):
+            raise ollama_client.OllamaError("Ollama server ချိတ်ဆက်မရပါ")
+
+    def broken_synth(text):
+        raise RuntimeError("no tts")
+
+    assert (
+        avatar_poke.poke_reply("tail", settings=settings, client=FixedClient("x"))["code"]
+        == "bad_kind"
+    )
+    out = avatar_poke.poke_reply("face", settings=settings, client=BoomClient())
+    assert out["ok"] is False and out["code"] == "llm_error"
+
+    for raw in ("", "   ", "*** ---", "   [mood:sad]  "):
+        out = avatar_poke.poke_reply(
+            "face", settings=settings, client=FixedClient(raw), synth=broken_synth
+        )
+        assert out["ok"] is False and out["code"] == "bad_reply", raw
+
+    # Translator failure / non-Burmese output -> soft failure (canned stays).
+    out = avatar_poke.poke_reply(
+        "face",
+        settings=settings,
+        client=FixedClient("Hi there [mood:happy]"),
+        translator=FixedTranslator(boom=True),
+    )
+    assert out["ok"] is False and out["code"] == "translate_error"
+    out = avatar_poke.poke_reply(
+        "face",
+        settings=settings,
+        client=FixedClient("Hi there [mood:happy]"),
+        translator=FixedTranslator(reply="Hello again"),
+    )
+    assert out["ok"] is False and out["code"] == "translate_error"
+
+    # Voice failure keeps the text reply (no clip, no crash).
+    out = avatar_poke.poke_reply(
+        "face",
+        settings=settings,
+        client=FixedClient("So shy! [mood:happy]"),
+        translator=FixedTranslator(reply="ရှက်သွားတယ် နော်"),
+        synth=broken_synth,
+    )
+    assert out["ok"] is True and out["text"] == "ရှက်သွားတယ် နော်"
+    assert out["url"] is None and out["voice"] is False
+
+    # AVATAR_POKE_TTS=off -> no synthesis attempt at all.
+    monkeypatch.setenv("AVATAR_POKE_TTS", "off")
+    synth_calls = []
+    out = avatar_poke.poke_reply(
+        "body",
+        settings=settings,
+        client=FixedClient("Stop it! [mood:angry]"),
+        translator=FixedTranslator(reply="မနှောက်ပါနဲ့ဦး"),
+        synth=lambda text: synth_calls.append(text) or (b"\x00\x00" * 10, 24000),
+    )
+    assert out["ok"] is True and out["url"] is None and synth_calls == []
+
+    # AVATAR_POKE_LLM=0 disables the whole feature.
+    monkeypatch.setenv("AVATAR_POKE_LLM", "0")
+    out = avatar_poke.poke_reply(
+        "body", settings=settings, client=FixedClient("Stop it!"), translator=FixedTranslator("x")
+    )
+    assert out["ok"] is False and out["code"] == "disabled"
+    assert avatar_poke.poke_llm_enabled() is False
+
+
+def test_avatar_poke_http_route(monkeypatch):
+    calls = []
+
+    def fake_reply(kind):
+        calls.append(kind)
+        return {
+            "ok": True,
+            "kind": kind,
+            "text": "ဘာလဲ ခင်ဗျာ?",
+            "en": "What is it?",
+            "emotion": "happy",
+            "url": "/avatar-voice/poke-abc.wav",
+            "voice": True,
+            "ms": 42,
+        }
+
+    monkeypatch.setattr(avatar_poke, "poke_reply", fake_reply)
+
+    def post(port, query):
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        try:
+            connection.request("POST", f"/avatar-poke?{query}")
+            response = connection.getresponse()
+            return response.status, json.loads(response.read().decode("utf-8"))
+        finally:
+            connection.close()
+
+    with _server() as (_, port):
+        status, payload = post(port, "kind=head")
+        assert status == 200 and payload["ok"] is True
+        assert payload["text"] == "ဘာလဲ ခင်ဗျာ?"
+        assert payload["url"] == "/avatar-voice/poke-abc.wav"
+        assert calls == ["head"]
+
+        status, payload = post(port, "kind=tail")
+        assert status == 400 and payload["code"] == "bad_kind"
+        status, payload = post(port, "")
+        assert status == 400 and payload["code"] == "bad_kind"
+        assert calls == ["head"]
+
+        # While the robot is thinking the poke is skipped (no LLM contention).
+        avatar_state.update(enabled=True, mode="thinking")
+        status, payload = post(port, "kind=body")
+        assert status == 200 and payload["ok"] is False and payload["code"] == "busy"
+        assert calls == ["head"]
+
+        # Soft failures pass through as HTTP 200 {ok: false}.
+        avatar_state.update(mode="idle")
+        monkeypatch.setattr(
+            avatar_poke,
+            "poke_reply",
+            lambda kind: {"ok": False, "code": "llm_error", "error": "down"},
+        )
+        status, payload = post(port, "kind=face")
+        assert status == 200 and payload["ok"] is False and payload["code"] == "llm_error"
 
 
 # --- HTTP: /avatar/ static viewer ------------------------------------------
@@ -396,6 +952,8 @@ def test_session_robot_hooks_drive_avatar_state():
     snap = avatar_state.snapshot()
     assert snap["text"] == "ခင်ဗျားနာမည်က မောင်ဝင်းထိုက်ပါ။"
     assert snap["heard"] == "ငါ့နာမည် ဘာလဲ"
+    # The reply text arrives right before TTS starts -> speaking pose.
+    assert snap["mode"] == "speaking"
 
     session._robot_finished()
     assert avatar_state.snapshot()["mode"] == "idle"

@@ -159,8 +159,10 @@ PTT (mic) သို့ Write-to-talk (typed)
   `heard` (ကိုယ်ပြောတာ) နဲ့ `text` (Robot မြန်မာအဖြေ) ဖြင့် update လုပ်တယ်;
   `web.py` ရဲ့ `/events` SSE က အဲဒါကို viewer ဆီ push တယ်။ Viewer က
   `/pcm` (TTS output stream — အသံကို ကိုယ်တိုင်မထုတ်ဘဲ level ပဲ တွက်) ကို
-  နားထောင်ပြီး 40 ms RMS frames → mouth viseme ၅ မျိုး (`aa/ih/ee/oh/ou`)
-  နဲ့ ပါးစပ်ဖွင့်ပိတ်၊ blink၊ breathing၊ state pose (idle/listening/
+  နားထောင်ပြီး (`/pcm?rate=1` — original TTS speed; speed slider မပါ) 40 ms
+  frames → frame တစ်ခုချင်း `open` (အသံအတိုးအကျယ်) နဲ့ `round` (900 Hz
+  low-pass energy ratio — သရသံ ဝိုင်း/ပြန့်) တွက်ပြီး mouth viseme ၅ မျိုး
+  (`aa` + `ih/ee/oh/ou` ရောစပ်) နဲ့ ပါးစပ်ဖွင့်ပိတ်/ပုံသဏ္ဍာန်ပြောင်း၊ blink၊ breathing၊ state pose (idle/listening/
   thinking/speaking)၊ emotion expression (`happy/sad/angry/surprised/
   relaxed` — LLM mood tag နဲ့ ချိတ်ထားပြီး) နဲ့ emotion အလိုက် ခေါင်း/
   ကိုယ်/လက်ဟန် offset အနည်းငယ် (`EMO_BODY`) တို့ကို လုပ်တယ်။ လက်ဟန် gesture
@@ -170,8 +172,28 @@ PTT (mic) သို့ Write-to-talk (typed)
   က **📁 .vrm ဖိုင် ရွေးထည့်** နဲ့ upload လုပ်နိုင်တယ် (`.cache/avatar/` ထဲ
   သိမ်း); GUI ရဲ့ **🎭 Avatar model** dropdown က default model ကို
   `.cache/avatar_model.json` မှာ သိမ်းတယ်; viewer ⚙️ Settings က dropdown က
-  browser တစ်ခုချင်းစီ ရွေးတယ်။ VRM 0.x နဲ့ 1.0
+  browser တစ်ခုချင်းစီ ရွေးတယ်။ မကြိုက်တဲ့ model ကို viewer ⚙️ က 🗑 (confirm)
+  သို့ GUI က confirm checkbox + 🗑 နဲ့ `.cache/avatar/` ထဲက ဖျက်နိုင်တယ်။ VRM 0.x နဲ့ 1.0
   နှစ်မျိုးလုံး ရ။ Model ကို `<workspace>/.cache/avatar/default.vrm` (သို့ `.vrm` တခြား) ထည့်ပါ။
+  **တုံ့ပြန်သံ (poke reactions)** — avatar ကို click နှိပ်ရင် ပူဖောင်းစာသား
+  (`AVATAR_REACTION_LINES`: head/face/body တစ်မျိုးကို ၂ ကြောင်း) + အမူအရာ
+  (surprised/happy/angry) + ခန္ဓာကိုယ်လှုပ်ရှားမှုနဲ့ တုံ့ပြန်တယ်; အသံလည်း
+  လိုချင်ရင် **Nara Mini v1** (`nara.py` `NaraSpeaker`, 24 kHz — သို့ Howard)
+  နဲ့ `python -m myanmar_live_translator.avatar_voice --tts nara` ကို run
+  လုပ်ပြီး `.cache/avatar/voice/<id>.wav` ၆ ဖိုင် (head_01/02, face_01/02,
+  body_01/02) ထုတ်ထားရတယ်။ Viewer က အဲဒီ WAV ကို `Audio` → `AnalyserNode`
+  နဲ့ ဖွင့်ပြီး RMS ကို lip-sync level အဖြစ် ထည့်တယ် (`/avatar-voice/<file>`
+  route; model weight မဟုတ်၊ TTS output ဖိုင်လေးတွေသာ; git မထည့်)။
+  **LLM poke reply (tier 3)** — poke လုပ်ပြီး ~၂–၅ စက္ကန့်အကြာမှာ My Robots
+  သုံးနေတဲ့ **Ollama LLM** (`.cache/robots_models.json` က `url`/`model`/
+  `prompt`/`roleplay` — အတူတူ) က ဇာတ်ကောင်အတိုင်း အင်္ဂလိပ်စကားတစ်ကြောင်း
+  (၅–၁၂ လုံး + mood tag) ရေးတယ် → **EN→MY translator** (session ရှိရင်
+  session ရဲ့ outbound translator — `robots.active_translator()
+  .translate_out_shared()`; မရှိရင် သီးခြား `VoxNexus-MT-0.6B`) နဲ့ မြန်မာပြန်
+  → **Nara Mini v1** နဲ့ အသံထုတ်ပြီး `.cache/avatar/voice/poke-<hash>.wav`
+  (နောက်ဆုံး ၄၀ ဖိုင်) cache → viewer က canned ပူဖောင်းအစား အဝါရောင်
+  ပူဖောင်း + အသံ + mood tag expression ပြ။ `AVATAR_POKE_LLM=0` /
+  `AVATAR_POKE_TTS=off` နဲ့ ပိတ်နိုင်တယ်။
 
 ## ၃။ Default များ — အနှစ်ချုပ်
 
@@ -184,6 +206,7 @@ PTT (mic) သို့ Write-to-talk (typed)
 | Both EN→MY | Qwen3-ASR-0.6B | MyTranslation-300M-Base | Nara Mini v1 |
 | Both MY→EN | freococo/myanmar_asr | MyanmarTranslator-210M-Pro | Kokoro-82M |
 | My Robots | freococo/myanmar_asr | MY→EN: VoxNexus-MT-0.6B · LLM: Ollama `bonsai-2:4b` (`think=false`) · EN→MY: VoxNexus-MT-0.6B | Howard-0.6B |
+| Avatar poke reply (tier 3) | — | LLM: My Robots ရဲ့ Ollama `bonsai-2:4b` (`robots_models.json`) · EN→MY: session translator / VoxNexus-MT-0.6B | Nara Mini v1 (cached `poke-*.wav`) |
 
 `make_my_asr()` default ကို ပြောင်းချင်ရင် `my_asr.py` ရဲ့
 `os.environ.get("MY_ASR", "frecoco")` ကို၊ `make_my_translator()` default ကို

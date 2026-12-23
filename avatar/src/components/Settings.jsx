@@ -10,6 +10,7 @@ export default function Settings({ config, onConfig }) {
   const [open, setOpen] = useState(false);
   const subtitles = useAvatarStore((state) => state.settings.subtitles);
   const setSetting = useAvatarStore((state) => state.setSetting);
+  const resetCamera = useAvatarStore((state) => state.resetCamera);
   return (
     <div className="settings-wrap">
       <button
@@ -47,6 +48,20 @@ export default function Settings({ config, onConfig }) {
             <small>cache/avatar/*.vrm — ရွေး / အသစ်ထည့်</small>
           </div>
           <ModelPicker config={config} onConfig={onConfig} />
+          <div className="settings-divider" />
+          <div className="settings-label">
+            🎥 ကြည့်ပုံ / Camera
+            <small>
+              ဘယ်ခလုရှိပ် ဆွဲ = လှည့်ကြည့် · ညာခလုရှိပ် ဆွဲ = ရွှေ့ · scroll = zoom
+            </small>
+          </div>
+          <button
+            type="button"
+            className="model-upload-btn"
+            onClick={() => resetCamera()}
+          >
+            ⟲ ကြည့်ပုံ ပြန်ထားရန် (Reset view)
+          </button>
         </div>
       ) : null}
     </div>

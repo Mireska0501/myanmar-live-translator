@@ -165,6 +165,25 @@ def test_pcm_stream_returns_raw_audio_bytes():
         server.shutdown()
 
 
+def test_pcm_stream_rate_1_skips_speed_stage():
+    # The avatar viewer's lip-sync fetches /pcm?rate=1 so the mouth follows
+    # the original-speed TTS (speakers / virtual mic) even when the browser
+    # stream speed slider is not 1.0 (the LAN player keeps using /pcm).
+    hub = StreamHub(speed=1.25)
+    server = start_server(hub, host="127.0.0.1", port=0, speed=1.25)
+    try:
+        port = server.server_address[1]
+        with urllib.request.urlopen(
+            f"http://127.0.0.1:{port}/pcm?rate=1", timeout=10
+        ) as response:
+            assert response.headers.get_content_type() == "application/octet-stream"
+            hub.publish(b"\x00\x20" * 9600)
+            assert response.read(14400) == b"\x00\x00" * 7200
+            assert response.read(1024) == b"\x00\x20" * 512
+    finally:
+        server.shutdown()
+
+
 def test_browser_saga_routes_are_gone():
     server = start_server(StreamHub(), host="127.0.0.1", port=0)
     try:

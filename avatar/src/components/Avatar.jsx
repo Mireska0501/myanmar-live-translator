@@ -4,15 +4,44 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { VRMLoaderPlugin, VRMUtils } from "@pixiv/three-vrm";
 import { useAvatarStore } from "../store.js";
-import { getMouthLevel, isSpeaking } from "../lipSync.js";
+import { getMouthShape, isSpeaking } from "../lipSync.js";
+import {
+  flutterReaction,
+  playReaction,
+  unlockAudio,
+} from "../reactionVoice.js";
+import { requestPokeReply } from "../models.js";
 
-// Mouth shapes cycled while the TTS audio is loud (mostly open "aa" — natural
-// for Burmese — with a few rounded / spread vowels for variety).
-const VISEMES = ["aa", "aa", "oh", "aa", "ee", "aa", "ih", "ou", "aa", "oh"];
+// Mouth shapes driven by the TTS audio (see lipSync.js): "aa" always carries
+// the opening, a second shape (ih / ee / oh / ou) blends in from the vowel
+// colour of the current frame, alternating slowly for variety.  Blending two
+// shapes also gives a clearly visible open mouth on models whose single
+// "aa" blend shape is subtle.
 const MOUTH_NAMES = ["aa", "ih", "ee", "oh", "ou"];
 const EMOTIONS = ["happy", "sad", "angry", "surprised", "relaxed"];
-const SYLLABLES_PER_SEC = 8;
+const SYLLABLES_PER_SEC = 7.5;
 const WAVE_SEC = 2.0;
+const REACTION_SEC = 1.8;
+
+// Poke reactions: expression added on top of the current mood, plus a small
+// body language accent (applied in useFrame).
+const REACT_EXPR = {
+  head: { surprised: 1 },
+  face: { happy: 1 },
+  body: { angry: 0.85 },
+};
+// Moods that may come back with an LLM poke reply (tier 3) and override the
+// default per-zone expression above.
+const REACT_EMOTIONS = ["happy", "sad", "angry", "surprised", "relaxed"];
+// Used when the voice manifest has no line for a kind (e.g. config missing).
+const FALLBACK_LINES = {
+  head: ["ဟယ်! လန့်သွားတယ်", "ဘာလဲ ခင်ဗျာ?"],
+  face: ["ဟီးဟီး ချော့မနေပါနဲ့", "ရှက်သွားတယ် နော်"],
+  body: ["မနှောက်ပါနဲ့ဦး", "ဘာကူညီပေးရမလဲ"],
+};
+
+const tmpHead = new THREE.Vector3();
+const tmpLook = new THREE.Vector3();
 
 // Per-emotion body language (head / torso / arms), weighted by each damped
 // expression value so switching mood blends smoothly.  Radians; pitch / roll
@@ -33,6 +62,10 @@ function damp(current, target, lambda, delta) {
 
 function mix(a, b, w) {
   return a + (b - a) * w;
+}
+
+function clamp01(value) {
+  return Math.max(0, Math.min(1, value));
 }
 
 function loadVRM(url) {
@@ -76,17 +109,154 @@ function loadVRM(url) {
   });
 }
 
-export default function Avatar({ url, onReady, onError }) {
-  const { camera } = useThree();
+export default function Avatar({ url, voice, onReady, onError }) {
+  const { camera, gl } = useThree();
   const [loaded, setLoaded] = useState(null);
   const ref = useRef(null);
   const readyRef = useRef({ onReady, onError });
   readyRef.current = { onReady, onError };
+  const voiceRef = useRef(voice);
+  voiceRef.current = voice;
+  // Incremented on every poke; a late LLM reply (tier 3) is only applied when
+  // no newer poke has happened since (even if the canned bubble already
+  // cleared while the LLM was thinking).
+  const pokeSeqRef = useRef(0);
+  const pointerRef = useRef({
+    hover: false,
+    hasLook: false,
+    lookPoint: new THREE.Vector3(0, 0.1, 2.35),
+    downX: 0,
+    downY: 0,
+    downT: 0,
+  });
 
+  // Pointer interaction (purely visual — never touches the robot state):
+  //   hover  → eyes + a gentle head turn follow the cursor
+  //   click  → poke reaction: speech bubble, expression/gesture, voice clip
+  // A click is only a poke when the pointer barely moved (not an orbit drag).
   useEffect(() => {
-    camera.position.set(0, 0.3, 2.35);
-    camera.lookAt(0, 0.1, 0);
-  }, [camera]);
+    const el = gl.domElement;
+    const raycaster = new THREE.Raycaster();
+    const ndc = new THREE.Vector2();
+    const center = new THREE.Vector3(0, 0.1, 0);
+    const headPos = new THREE.Vector3();
+
+    const setRay = (event) => {
+      const rect = el.getBoundingClientRect();
+      ndc.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+      ndc.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(ndc, camera);
+    };
+    const firstHit = () => {
+      const rig = ref.current;
+      if (!rig) return null;
+      const hits = raycaster.intersectObject(rig.vrm.scene, true);
+      return hits.length ? hits[0] : null;
+    };
+    const updateLook = (hit) => {
+      const pointer = pointerRef.current;
+      pointer.hover = Boolean(hit);
+      if (hit) {
+        // Point on the pointer ray at roughly the avatar's depth.
+        const depth = camera.position.distanceTo(center);
+        pointer.lookPoint
+          .copy(raycaster.ray.origin)
+          .addScaledVector(raycaster.ray.direction, depth);
+        pointer.hasLook = true;
+      } else {
+        pointer.hasLook = false;
+      }
+      el.style.cursor = hit ? "pointer" : "";
+    };
+    const onMove = (event) => {
+      setRay(event);
+      updateLook(firstHit());
+    };
+    const onLeave = () => {
+      const pointer = pointerRef.current;
+      pointer.hover = false;
+      pointer.hasLook = false;
+      el.style.cursor = "";
+    };
+    const onDown = (event) => {
+      unlockAudio(); // user gesture: lets reaction clips play later
+      const pointer = pointerRef.current;
+      pointer.downX = event.clientX;
+      pointer.downY = event.clientY;
+      pointer.downT = performance.now();
+    };
+    const onUp = (event) => {
+      if (event.button !== 0) return;
+      if (event.detail > 1) {
+        // Second click of a double-click: that gesture resets the camera,
+        // it should not fire a second poke.
+        pointerRef.current.downT = 0;
+        return;
+      }
+      const pointer = pointerRef.current;
+      if (!pointer.downT) return;
+      const moved = Math.hypot(
+        event.clientX - pointer.downX,
+        event.clientY - pointer.downY
+      );
+      const held = performance.now() - pointer.downT;
+      pointer.downT = 0;
+      if (moved > 6 || held > 700) return; // camera drag / long press
+      setRay(event);
+      const hit = firstHit();
+      const rig = ref.current;
+      if (!hit || !rig) return;
+
+      let headY = 0.12;
+      if (rig.headBone) {
+        rig.headBone.getWorldPosition(headPos);
+        headY = headPos.y;
+      }
+      let kind = "body";
+      if (hit.point.y > headY - 0.035) kind = "head";
+      else if (hit.point.y > headY - 0.115) kind = "face";
+
+      const manifest = voiceRef.current?.kinds?.[kind] || [];
+      const withVoice = manifest.filter((item) => item && item.url && item.text);
+      const pool = withVoice.length
+        ? withVoice
+        : manifest.filter((item) => item && item.text);
+      const pick = pool.length ? pool[Math.floor(Math.random() * pool.length)] : null;
+      const fallback = FALLBACK_LINES[kind] || FALLBACK_LINES.body;
+      const text =
+        pick?.text || fallback[Math.floor(Math.random() * fallback.length)];
+      const clipUrl = pick?.url || null;
+      const pokeSeq = (pokeSeqRef.current += 1);
+      useAvatarStore.getState().triggerReaction(kind, text, clipUrl);
+      if (clipUrl) playReaction(clipUrl);
+      // Tier 3: the server's Ollama model writes a smarter in-character reply
+      // in the background; when it arrives (and the user hasn't poked again)
+      // it replaces the canned bubble and speaks its own cached voice clip.
+      requestPokeReply(kind).then((reply) => {
+        if (!reply || !reply.text) return;
+        if (pokeSeqRef.current !== pokeSeq) return; // stale: a newer poke won
+        const store = useAvatarStore.getState();
+        store.triggerReaction(kind, reply.text, reply.url || null, {
+          emotion: reply.emotion,
+          source: "llm",
+        });
+        if (reply.url) playReaction(reply.url);
+        else flutterReaction();
+      });
+    };
+
+    el.addEventListener("pointermove", onMove);
+    el.addEventListener("pointerleave", onLeave);
+    el.addEventListener("pointerdown", onDown);
+    el.addEventListener("pointerup", onUp);
+    return () => {
+      el.removeEventListener("pointermove", onMove);
+      el.removeEventListener("pointerleave", onLeave);
+      el.removeEventListener("pointerdown", onDown);
+      el.removeEventListener("pointerup", onUp);
+      el.style.cursor = "";
+    };
+  }, [camera, gl]);
 
   useEffect(() => {
     let alive = true;
@@ -128,19 +298,34 @@ export default function Avatar({ url, onReady, onError }) {
     if (!rig) return;
     const { vrm, mouth, emotion, pose, sign } = rig;
     const em = vrm.expressionManager;
-    const level = getMouthLevel();
+    const shape = getMouthShape();
+    const level = shape.level;
 
     const setExpression = (name, value) => {
       if (em.getExpression(name)) em.setValue(name, value);
     };
 
     // ---- mouth: lip-sync from the TTS audio stream ----
-    const syllable = Math.floor(t * SYLLABLES_PER_SEC);
-    const viseme = VISEMES[syllable % VISEMES.length];
+    // `open` is the mouth opening of the current 40 ms audio frame and
+    // `round` its low/high band balance: high = rounded vowels (oh / ou),
+    // low = spread vowels (ih / ee), in between = neutral (aa).
+    const open = shape.open;
+    const round = shape.round;
+    const spread = clamp01((0.74 - round) / 0.14);
+    const rounded = clamp01((round - 0.70) / 0.14);
+    const mid = Math.max(0, 1 - spread - rounded);
+    const alt = Math.floor(t * SYLLABLES_PER_SEC) % 2 === 0;
+    const targets = {
+      aa: open,
+      ih: open * (alt ? 0.62 : 0.28) * (spread + 0.55 * mid),
+      ee: open * (alt ? 0.28 : 0.58) * (spread + 0.45 * mid),
+      oh: open * (alt ? 0.9 : 0.4) * rounded,
+      ou: open * (alt ? 0.4 : 0.85) * rounded,
+    };
     for (const name of MOUTH_NAMES) {
-      const target = name === viseme ? level : 0;
+      const target = targets[name] || 0;
       const current = mouth[name] || 0;
-      const next = damp(current, target, target > current ? 24 : 11, delta);
+      const next = damp(current, target, target > current ? 26 : 13, delta);
       mouth[name] = next;
       setExpression(name, next);
     }
@@ -159,6 +344,18 @@ export default function Avatar({ url, onReady, onError }) {
     setExpression("blinkLeft", blink);
     setExpression("blinkRight", blink);
 
+    // ---- poke reaction state ----
+    const reaction = store.reaction;
+    if (reaction && reaction.id !== pose.lastReactionId) {
+      pose.lastReactionId = reaction.id;
+      pose.reactKind = reaction.kind;
+      pose.reactEmotion = reaction.emotion || "";
+      pose.reactStart = t;
+    }
+    const reacting = Boolean(reaction) && t - pose.reactStart < REACTION_SEC;
+    pose.reactW = damp(pose.reactW, reacting ? 1 : 0, reacting ? 12 : 3.5, delta);
+    const reactAge = Math.max(0, t - pose.reactStart);
+
     // ---- emotion ----
     const wanted = store.emotion || "neutral";
     for (const name of EMOTIONS) {
@@ -167,6 +364,22 @@ export default function Avatar({ url, onReady, onError }) {
       const next = damp(current, target, 6, delta);
       emotion[name] = next;
       setExpression(name, next);
+    }
+
+    // ---- poke reaction face: adds on top of the current mood ----
+    // An LLM reply (tier 3) may carry its own mood tag; otherwise the zone's
+    // default expression (REACT_EXPR) is used.
+    const reactTargets = reacting
+      ? REACT_EMOTIONS.includes(pose.reactEmotion)
+        ? { [pose.reactEmotion]: 1 }
+        : REACT_EXPR[pose.reactKind] || {}
+      : {};
+    for (const name of EMOTIONS) {
+      const target = (reactTargets[name] || 0) * pose.reactW;
+      rig.reactExpr[name] = damp(rig.reactExpr[name] || 0, target, 10, delta);
+      if (rig.reactExpr[name] > 0.001) {
+        setExpression(name, Math.min(1, (emotion[name] || 0) + rig.reactExpr[name]));
+      }
     }
 
     // ---- emotion body language (head / torso / arms) ----
@@ -231,6 +444,58 @@ export default function Avatar({ url, onReady, onError }) {
     neckZ += emoNeckZ * sign;
     chestX += emoChestX * sign;
     spineX += emoSpineX * sign;
+
+    // ---- poke reaction body accent ----
+    let reactNeckX = 0;
+    let reactNeckY = 0;
+    let reactNeckZ = 0;
+    let reactChestX = 0;
+    if (pose.reactW > 0.001) {
+      const w = pose.reactW;
+      if (pose.reactKind === "head") {
+        // Startled jolt back + small wobble.
+        reactNeckX -= 0.1 * w;
+        reactNeckZ += 0.08 * w * Math.cos(reactAge * 14);
+        reactChestX -= 0.04 * w;
+      } else if (pose.reactKind === "face") {
+        // Shy tilt + happy sway.
+        reactNeckZ += 0.16 * w;
+        reactNeckY += 0.06 * w;
+        reactChestX -= 0.02 * w;
+      } else {
+        // Playful protest shake.
+        reactChestX -= 0.07 * w;
+        reactNeckX += 0.05 * w;
+        reactNeckY += 0.05 * Math.sin(reactAge * 18) * w;
+      }
+      neckX += reactNeckX * sign;
+      neckY += reactNeckY * sign;
+      neckZ += reactNeckZ * sign;
+      chestX += reactChestX * sign;
+    }
+
+    // ---- pointer look: eyes (VRM lookAt) + gentle head turn to the cursor ----
+    const pointer = pointerRef.current;
+    const lookAt =
+      pointer.hover && pointer.hasLook ? pointer.lookPoint : state.camera.position;
+    if (rig.lookTarget) rig.lookTarget.position.copy(lookAt);
+    if (rig.headBone) {
+      rig.headBone.getWorldPosition(tmpHead);
+      tmpLook.copy(lookAt).sub(tmpHead);
+      const flat = Math.hypot(tmpLook.x, tmpLook.z) || 1e-4;
+      const yaw = THREE.MathUtils.clamp(Math.atan2(tmpLook.x, tmpLook.z), -0.42, 0.42);
+      const pitch = THREE.MathUtils.clamp(
+        Math.atan2(tmpLook.y, flat),
+        -0.25,
+        0.25
+      );
+      pose.lookW = damp(pose.lookW, pointer.hover ? 1 : 0.35, 4, delta);
+      pose.lookYaw = damp(pose.lookYaw, yaw, 5, delta);
+      pose.lookPitch = damp(pose.lookPitch, pitch, 5, delta);
+      neckY += pose.lookYaw * pose.lookW * sign;
+      neckX -= pose.lookPitch * pose.lookW * sign;
+    }
+
     pose.neckX = damp(pose.neckX, neckX, 5, delta);
     pose.neckY = damp(pose.neckY, neckY, 5, delta);
     pose.neckZ = damp(pose.neckZ, neckZ, 5, delta);
@@ -338,11 +603,19 @@ export default function Avatar({ url, onReady, onError }) {
 }
 
 function createRig(vrm) {
+  const lookTarget = new THREE.Object3D();
+  if (vrm.lookAt) {
+    vrm.lookAt.target = lookTarget;
+    vrm.lookAt.autoUpdate = true;
+  }
   return {
     vrm,
     sign: vrm.meta?.metaVersion === "0" ? -1 : 1,
+    lookTarget,
+    headBone: vrm.humanoid?.getNormalizedBoneNode("head") || null,
     mouth: { aa: 0, ih: 0, ee: 0, oh: 0, ou: 0 },
     emotion: { happy: 0, sad: 0, angry: 0, surprised: 0, relaxed: 0 },
+    reactExpr: { happy: 0, sad: 0, angry: 0, surprised: 0, relaxed: 0 },
     pose: {
       blink: 0,
       blinkTimer: 1.5 + Math.random() * 2.5,
@@ -362,6 +635,14 @@ function createRig(vrm) {
       talkW: 0,
       waveT: -1,
       wasEnabled: false,
+      reactW: 0,
+      reactKind: "",
+      reactEmotion: "",
+      reactStart: -100,
+      lastReactionId: "",
+      lookW: 0.35,
+      lookYaw: 0,
+      lookPitch: 0,
     },
   };
 }

@@ -357,3 +357,57 @@ def test_local_speaker_sink_drops_oldest_when_backlog_exceeds_limit(monkeypatch)
     sink.close()
     # 1 in-flight chunk + at most 2 queued (0.1 s backlog), not all 11.
     assert 1 <= created[0].writes <= 3
+
+
+def test_local_speaker_sink_keeps_a_long_streaming_reply(monkeypatch):
+    """Nara synthesizes a whole long reply faster than real time, so 20 s+
+    of audio is queued in one burst.  The default backlog limit must keep
+    every chunk: dropping queued clauses skips speech on the speaker while
+    the hub stream (avatar lip-sync) still has them, which puts the lips
+    seconds out of sync with the voice."""
+    from myanmar_live_translator import metrics
+
+    metrics.reset()
+    created = []
+    release = threading.Event()
+    writing = threading.Event()
+
+    class BlockingStream:
+        def __init__(self, **kwargs):
+            self.writes = 0
+
+        def start(self):
+            pass
+
+        def write(self, data):
+            writing.set()
+            release.wait(5)
+            self.writes += 1
+
+        def stop(self):
+            pass
+
+        def close(self):
+            pass
+
+    def fake_stream(**kwargs):
+        stream = BlockingStream(**kwargs)
+        created.append(stream)
+        return stream
+
+    monkeypatch.setattr(
+        sounddevice, "query_devices", lambda device, kind: {"default_samplerate": 24_000}
+    )
+    monkeypatch.setattr(sounddevice, "OutputStream", fake_stream)
+
+    sink = LocalSpeakerSink(device=2, channels=1)
+    chunk = b"\x00\x20" * (24_000 * 3)  # 3 s at 24 kHz
+    sink.write(chunk, 24_000)
+    assert writing.wait(2)
+    for _ in range(9):
+        sink.write(chunk, 24_000)
+    release.set()
+    sink.close()
+    assert metrics.snapshot()["drops"].get("speaker_backlog", 0) == 0
+    # 1 in-flight chunk + the other 9 queued: the whole 30 s reply plays.
+    assert created[0].writes == 10

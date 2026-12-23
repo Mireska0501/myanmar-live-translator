@@ -62,6 +62,21 @@ _MOOD_RE = re.compile(
     re.IGNORECASE,
 )
 
+# The RobotTranslator of the running My Robots session (one at a time).  Other
+# features in the same process — e.g. the avatar's LLM poke replies
+# (avatar_poke.py) — reuse its already-loaded EN→MY translator instead of
+# loading a second copy.
+_active_translator: RobotTranslator | None = None
+
+
+def set_active_translator(translator: RobotTranslator | None) -> None:
+    global _active_translator
+    _active_translator = translator
+
+
+def active_translator() -> RobotTranslator | None:
+    return _active_translator
+
 
 def extract_mood(text: str) -> tuple[str, str]:
     """Split ``[mood:happy]`` (or ``[[mood:happy]]`` / ``(mood=happy)``) off a reply.
@@ -139,6 +154,7 @@ class RobotTranslator:
         self._translator_out = translator_out_obj
         self._history: list[dict[str, str]] = []
         self._lock = threading.Lock()
+        self._out_lock = threading.Lock()
         self.last_stages: dict[str, str] = {}
         self.last_mood = "neutral"
 
@@ -195,6 +211,7 @@ class RobotTranslator:
                 self.translator_out_choice, source="eng_Latn", target="mya_Mymr"
             )
             self._translator_out.load()
+        set_active_translator(self)
         return self
 
     def reset(self) -> None:
@@ -203,6 +220,8 @@ class RobotTranslator:
             self._history.clear()
 
     def close(self) -> None:
+        if active_translator() is self:
+            set_active_translator(None)
         for attr in ("_translator_in", "_translator_out"):
             obj = getattr(self, attr)
             if obj is not None:
@@ -218,9 +237,22 @@ class RobotTranslator:
         return str(self._translator_in.translate(text) or "").strip()
 
     def _translate_out(self, text: str) -> str:
-        if self._translator_out is None:
-            self.load()
-        return str(self._translator_out.translate(text) or "").strip()
+        with self._out_lock:
+            if self._translator_out is None:
+                self.load()
+            return str(self._translator_out.translate(text) or "").strip()
+
+    def translate_out_shared(self, text: str) -> str:
+        """Thread-safe EN→MY translation with the already-loaded translator.
+
+        Used by other features in the same process (avatar LLM poke replies)
+        so they do not have to load a second EN→MY model.  Returns ``""`` when
+        the translator is not loaded (closed / never loaded).
+        """
+        with self._out_lock:
+            if self._translator_out is None:
+                return ""
+            return str(self._translator_out.translate(text) or "").strip()
 
     def translate(self, text: str) -> str:
         """Pipeline entry: user's Burmese -> robot's Burmese reply."""

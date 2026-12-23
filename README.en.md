@@ -1,9 +1,27 @@
 # Myanmar Live Translator — English ⇄ Burmese real-time speech translation
 
-A local, real-time speech translation app for macOS (Apple Silicon) with a
-Gradio web GUI and a CLI. It translates **English → Burmese** and
-**Burmese → English** live, shows subtitles, and speaks the translation
-through your speakers, a virtual microphone, or a LAN browser stream.
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
+[![Tests: 325 passed](https://img.shields.io/badge/tests-325%20passed-brightgreen.svg)](#tests)
+[![Platform: macOS Apple Silicon](https://img.shields.io/badge/platform-macOS%20Apple%20Silicon-black.svg)](#requirements)
+[![GUI: Gradio](https://img.shields.io/badge/GUI-Gradio-orange.svg)](http://127.0.0.1:7860)
+
+**Speak English → hear Burmese. Speak Burmese → hear English.** A local,
+real-time speech translation app for macOS (Apple Silicon) with a Gradio web
+GUI and a CLI — live subtitles, spoken translation through your speakers, a
+virtual microphone or a LAN browser stream — plus **🤖 My Robots**, a Burmese
+voice-chat mode with a local **Ollama** LLM and a **🎭 3D VRM avatar** that
+answers with audio-driven lip-sync, emotions and poke reactions.
+
+![Myanmar Live Translator — 3D avatar demo](https://raw.githubusercontent.com/kowinhtike/myanmar-live-translator/main/docs/media/demo.gif)
+
+*Demo: idle → thinking → speaking with the Burmese caption bar → poke reaction → the **Unitree G1** humanoid-robot VRM.*
+
+| 🎭 Avatar + Burmese caption bar | 👆 Poke reaction (LLM in-character reply) |
+|:---:|:---:|
+| ![Avatar speaking with caption](https://raw.githubusercontent.com/kowinhtike/myanmar-live-translator/main/docs/media/avatar-caption.png) | ![Poke reaction bubble](https://raw.githubusercontent.com/kowinhtike/myanmar-live-translator/main/docs/media/avatar-poke.png) |
+| 🤖 **Any VRM — e.g. the Unitree G1 robot** | 👄 **Audio-driven lip-sync** |
+| ![Unitree G1 robot avatar](https://raw.githubusercontent.com/kowinhtike/myanmar-live-translator/main/docs/media/unitree-g1.png) | ![Lip-sync frames](https://raw.githubusercontent.com/kowinhtike/myanmar-live-translator/main/docs/media/lipsync.gif) |
 
 > Burmese guide: [README.md](README.md) · GUI usage (Burmese):
 > [GUI_GUIDE.md](GUI_GUIDE.md) · Models & licenses: [MODELS_USAGE.md](MODELS_USAGE.md) ·
@@ -13,7 +31,28 @@ through your speakers, a virtual microphone, or a LAN browser stream.
 > support and fixes are best-effort. The GitHub repository is **public** —
 > clone/fork freely; issues and pull requests are welcome.
 
-![Myanmar Live Translator — Web GUI](docs/screenshot.png)
+### Web GUI
+
+![Myanmar Live Translator — Web GUI](https://raw.githubusercontent.com/kowinhtike/myanmar-live-translator/main/docs/screenshot.png)
+
+## Why it's different
+
+- **Fully local & private** — speech recognition, translation and TTS run on
+  your Mac; no account, no cloud upload. Models download once, then it works
+  offline.
+- **Both directions** — English ⇄ Burmese live, plus a parallel **Both
+  Customize** mode (EN→MY and MY→EN at the same time on one Mac).
+- **Pluggable models** — 3 Burmese ASR options (freococo / Raj / Nara SAR),
+  3 translators (VoxNexus-MT / MyanmarTranslator / MyTranslation-300M) and
+  3 TTS voices (Nara Mini v1 / Howard / Kokoro) — pick in the GUI.
+- **🤖 My Robots** — talk to a local Ollama LLM in Burmese with Push-to-talk
+  or Write-to-talk, a custom System prompt + 🎭 Role-play, and conversation
+  memory.
+- **🎭 3D Avatar** — works with any `.vrm` model (anime characters, the
+  **Unitree G1** humanoid robot…): lip-sync from the TTS audio, emotions,
+  procedural gestures, camera controls, and poke reactions with LLM replies.
+- **One command** — `./start.sh` (or `live`) opens the GUI; 325 automated
+  tests keep the pipeline honest.
 
 ## Use cases
 
@@ -83,10 +122,13 @@ through your speakers, a virtual microphone, or a LAN browser stream.
   subtitle window is always off in robot mode (its checkbox is hidden) — the
   robot boxes and avatar bubbles show the text instead.
 - **🎭 3D Avatar viewer (My Robots)**: while a My Robots session is running,
-  open `http://127.0.0.1:8765/avatar/` to see a VRM avatar that lip-syncs to
-  the robot's TTS audio (`/pcm`), blinks, breathes and switches idle /
-  listening / thinking / speaking poses, with heard/reply text pushed over
-  SSE (`/events`). **Subtitles are off by default** — open the ⚙️ Settings
+  open `http://127.0.0.1:8765/avatar/` to see a VRM avatar whose lips visibly
+  move with the robot's TTS audio (mouth opening follows the loudness and the
+  blend shapes change with the vowel colour — `aa` + `ih/ee/oh/ou`; the
+  viewer reads `/pcm?rate=1`, the original TTS speed that the Mac speakers /
+  virtual mic play), blinks, breathes and switches idle / listening /
+  thinking / speaking poses (the reply text arriving switches it to
+  `speaking`), with heard/reply text pushed over SSE (`/events`). **Subtitles are off by default** — open the ⚙️ Settings
   button (top-right) and turn on **💬 စာတန်း · Show subtitles** to show the
   AI reply in a subtitle-style caption bar at the bottom of the page (with
   the heard line as a small pill above it); the choice is saved in the
@@ -96,13 +138,39 @@ through your speakers, a virtual microphone, or a LAN browser stream.
   model yet?** `.vrm` files are not bundled with the repo — open ⚙️ Settings
   (or the empty-state overlay) and use **📁 .vrm ဖိုင် ရွေးထည့်** to upload
   one from your computer; it is stored in `.cache/avatar/`, and the same
-  panel lets you switch between installed models (per-browser choice). The
+  panel lets you switch between installed models (per-browser choice) or
+  delete one you no longer want with the 🗑 button (asks for confirmation). The
   GUI's My Robots section also has a **🎭 Avatar model** dropdown that saves
-  the default for every viewer (`.cache/avatar_model.json`). The viewer is a separate Vite app in `avatar/`
+  the default for every viewer (`.cache/avatar_model.json`) plus a 🗑 delete
+  button that requires ticking the confirm checkbox first. The viewer is a separate Vite app in `avatar/`
   (React + three.js + `@pixiv/three-vrm`, built to `avatar/dist`, auto-built
   by `run.sh` when npm is available) served by the same `:8765` server. Drop
   your own model into `<workspace>/.cache/avatar/default.vrm` (or any `.vrm`
-  there; `?model=<name>` switches). The viewer never plays audio itself.
+  there; `?model=<name>` switches). Any VRM model works — anime-style
+  characters as well as the **Unitree G1** humanoid-robot VRM (the model
+  files themselves are not bundled with the repo). The viewer never plays the robot's audio
+  itself (it only lip-syncs to `/pcm`); the only sound it can play is the
+  short cached reaction clip when you poke the avatar (see below).
+  **Camera**: left-drag orbits, right-drag pans, wheel zooms, double-click
+  (or Settings → `⟲ ကြည့်ပုံ ပြန်ထားရန်`) resets the view — purely visual,
+  it never affects the robot. **Interactive poke reactions**: hover over the
+  avatar and the eyes + head follow your cursor; click (without dragging) on
+  its **head / face / body** and it reacts — `surprised` / `happy` / `angry`
+  expression + a small body accent + a short Burmese speech bubble. If
+  reaction voice clips exist in `.cache/avatar/voice/` the matching clip is
+  played right in the browser and the lips move with it (generate them
+  locally with `PYTHONPATH=src python -m myanmar_live_translator.avatar_voice
+  --tts nara`; without clips the reaction is text/expression only).
+  **LLM poke reply**: about 2–5 s after the canned line, the same Ollama model
+  My Robots uses (same URL, model, System prompt and 🎭 Role-play from
+  `.cache/robots_models.json`) writes one short in-character English sentence
+  (5–12 words); the server translates it to Burmese (with the session's
+  EN→MY translator, or a standalone VoxNexus when no session is running),
+  caches a Nara voice clip (`poke-<hash>.wav` in `.cache/avatar/voice/`) and
+  the viewer swaps the bubble for an amber-tinted one, plays the clip with
+  lip-sync and applies the reply's mood tag as the expression. Pokes are
+  skipped while the robot is thinking; disable with `AVATAR_POKE_LLM=0`
+  (no LLM) or `AVATAR_POKE_TTS=off` (no voice clip).
   **Emotion**: every LLM reply ends with a mood tag (e.g. `[mood:happy]`,
   one of neutral / happy / sad / angry / surprised / relaxed) that is stripped
   before translation, TTS and history and drives the avatar's facial
@@ -124,7 +192,7 @@ through your speakers, a virtual microphone, or a LAN browser stream.
   queues, 12 s monologue cap — RAM/CPU stay bounded on silence/noise.
 - **One-command launcher**: `./start.sh` (GUI by default, CLI with flags),
   `--setup`, and `--install` for a short `live` command.
-- **307 tests** (`pytest`) covering VAD, dedup, translator, UI, TTS,
+- **325 tests** (`pytest`) covering VAD, dedup, translator, UI, TTS,
   pipeline, web stream, GUI wiring, MY→EN pipeline, models, metrics, launcher,
   My Robots (Ollama client, robot chain, busy gating, role-play prompt) and
   the avatar state/routes (`test_avatar.py`).
@@ -231,3 +299,4 @@ the usual Myanmar payment methods, so you can pay whatever you can:
 | [PROJECT_STATE.md](PROJECT_STATE.md) | Architecture, file map, invariants, recent changes, agent handoff |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | How to contribute, add models, run tests |
 | [SECURITY.md](SECURITY.md) | Security notes and vulnerability reporting |
+| [docs/RELEASE.md](docs/RELEASE.md) | PyPI packaging + release checklist |

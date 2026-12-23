@@ -87,7 +87,12 @@ class LocalSpeakerSink:
     Bluetooth links from underrunning.
     """
 
-    MAX_BACKLOG_SEC = 20.0
+    # Safety valve only: streaming TTS (Nara) synthesizes ~10x faster than
+    # real time, so a long reply legitimately queues 20-60 s of audio at once.
+    # The limit must sit well above a whole reply — dropping queued chunks
+    # would skip sentences on the speaker while the hub/avatar stream keeps
+    # every chunk, which puts the lips seconds out of sync with the voice.
+    MAX_BACKLOG_SEC = 120.0
 
     def __init__(self, device: int | None = None, channels: int = 1) -> None:
         self.device = device
