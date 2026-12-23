@@ -597,6 +597,22 @@ unreachable.
 
 ## 6. Recent changes (newest first)
 
+- **2026-12-23 — 📦 PyPI publish 0.1.0 (live)**: user asked to publish with the
+  token they put in `.env` (`pi_token` — read into `UV_PUBLISH_TOKEN` for the
+  command only, never printed; `.env` is git-ignored). First upload was
+  rejected: `400 'Natural Language :: Burmese' is not a valid classifier` →
+  removed that classifier from `pyproject.toml`, rebuilt (`uv build`),
+  `twine check` PASSED, `uv publish dist/*` OK. Live:
+  `https://pypi.org/project/myanmar-live-translator/0.1.0/` — wheel
+  137,787 B (27 modules, `myanmar-live-translator` console script, LICENSE,
+  METADATA) + sdist 215,236 B; deps `numpy>=1.24`, `sounddevice>=0.4`, extras
+  `gui` (gradio), `test` (pytest). Verified via PyPI JSON API and a clean
+  `uv run --no-project --with myanmar-live-translator` import +
+  `myanmar-live-translator --help`. README.md / README.en.md: PyPI badge +
+  note that pip install = Python core/CLI only (no weights, avatar viewer,
+  launchers, floating window). `docs/RELEASE.md`: status block. **Committed/
+  pushed 2026-12-23 (<hash>).**
+
 - **2026-12-23 — 📖 README.md (မြန်မာ) စနစ်တကျ ပြန်ရေးခြင်း + 🎭 avatar viewer donation link (committed 685c2e6)**: user
   asked to reorganize the cramped Burmese README into clear sections with
   headings and short "ဘာကြောင့်" explanations, then (mid-task) to add the

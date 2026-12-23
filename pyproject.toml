@@ -30,7 +30,6 @@ classifiers = [
     "Environment :: MacOS X",
     "Intended Audience :: Developers",
     "Intended Audience :: End Users/Desktop",
-    "Natural Language :: Burmese",
     "Natural Language :: English",
     "Operating System :: MacOS",
     "Programming Language :: Python :: 3",

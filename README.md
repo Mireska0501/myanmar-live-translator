@@ -1,6 +1,7 @@
 # Myanmar Live Translator — English ⇄ မြန်မာ
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![PyPI](https://img.shields.io/pypi/v/myanmar-live-translator.svg)](https://pypi.org/project/myanmar-live-translator/)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 ![Tests: 325 passed](https://img.shields.io/badge/tests-325%20passed-brightgreen.svg)
 ![Platform: macOS Apple Silicon](https://img.shields.io/badge/platform-macOS%20Apple%20Silicon-black.svg)
@@ -186,6 +187,8 @@ Project folder ထဲကနေ `./start.sh` နဲ့လည်း ပုံမ�
 
 > ⚠️ `--setup` က Python packages ပဲ တင်ပေးတယ် — **model weights တွေ မဟုတ်ဘူး** (gated model ပါလို့)။
 > Run မလုပ်ခင် venv, လိုအပ်တဲ့ package တွေနဲ့ ffmpeg ရှိမရှိ ကြိုစစ်ပြီး မရှိရင် လုပ်ရမယ့်အရာကို တိုက်ရိုက်ပြောပေးတယ်။
+
+> 📦 **PyPI:** `pip install myanmar-live-translator` (သို့ `uv tool install myanmar-live-translator`) နဲ့ Python core + CLI ကို install လုပ်နိုင်ပါတယ် — model weights, `avatar/` viewer, `run.sh` / `live` launcher, floating subtitle window တွေ **မပါ**ပါ။ Full app အတွက် အပေါ်က git clone + `./start.sh` နည်းကို သုံးပါ။
 
 Model weights တွေက ဒီ repo ထဲ မပါဘူး (`.cache/`, `third_party/`, `.venv/` က git-ignored)။
 ဘယ် model က ဘယ် mode / ဘယ် pipeline အဆင့် / ဘယ် code ဖိုင်မှာ သုံးထားလဲဆိုတာ [MODELS_USAGE.md](MODELS_USAGE.md) မှာ ကြည့်ပါ။

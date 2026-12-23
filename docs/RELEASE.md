@@ -3,6 +3,15 @@
 Everything below is run from the repository root (`myanmar-live-translator/`).
 Nothing is published automatically — each step is a manual command.
 
+> **Status:** `0.1.0` was published to PyPI on **2026-12-23**
+> (`myanmar_live_translator-0.1.0-py3-none-any.whl` 137,787 B +
+> `.tar.gz` 215,236 B; `https://pypi.org/project/myanmar-live-translator/0.1.0/`).
+> First upload attempt failed with `400 'Natural Language :: Burmese' is not a
+> valid classifier` → that classifier was removed from `pyproject.toml` and the
+> package rebuilt; `twine check` PASSED. Next release: bump the version in
+> `pyproject.toml` **and** `__init__.py` first (PyPI never overwrites a
+> version).
+
 ## 0. One-time setup
 
 - PyPI account + a project-scoped API token (Account → API tokens).

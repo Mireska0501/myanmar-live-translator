@@ -1,6 +1,7 @@
 # Myanmar Live Translator — English ⇄ Burmese real-time speech translation
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+[![PyPI](https://img.shields.io/pypi/v/myanmar-live-translator.svg)](https://pypi.org/project/myanmar-live-translator/)
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](https://www.python.org/)
 [![Tests: 325 passed](https://img.shields.io/badge/tests-325%20passed-brightgreen.svg)](#tests)
 [![Platform: macOS Apple Silicon](https://img.shields.io/badge/platform-macOS%20Apple%20Silicon-black.svg)](#requirements)
@@ -227,6 +228,8 @@ answers with audio-driven lip-sync, emotions and poke reactions.
 ./start.sh --direction my2en    # CLI: mic → English → virtual mic
 ./start.sh --install            # adds the `live` command to ~/.local/bin
 ```
+
+> 📦 **PyPI:** `pip install myanmar-live-translator` (or `uv tool install myanmar-live-translator`) installs the Python core + CLI. Model weights, the `avatar/` viewer, the `run.sh` / `live` launchers and the floating subtitle window are **not** included — clone the repo and use `./start.sh` for the full app.
 
 Model weights are **not** in this repository (`.cache/`, `third_party/`,
 `.venv/` are git-ignored). See [MODELS.md](MODELS.md) for download commands
