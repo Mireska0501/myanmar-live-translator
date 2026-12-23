@@ -597,7 +597,7 @@ unreachable.
 
 ## 6. Recent changes (newest first)
 
-- **2026-12-23 — README showcase media + PyPI packaging (uncommitted)**: user
+- **2026-12-23 — README showcase media + PyPI packaging (committed a20c9e9)**: user
   asked to make the README more attractive (with the Unitree G1 robot VRM they
   added to `.cache/avatar/UnitreeG1Robot.vrm`) and to prepare PyPI packaging +
   a release checklist. Added `docs/media/`: `demo.gif` (840×525, 5 frames:
@@ -619,10 +619,10 @@ unreachable.
   `uv publish`, post-release). `.gitignore` + `dist/`, `build/`, `*.egg-info/`.
   Verified `uv build` → sdist 210 KB + wheel 138 KB, `twine check` PASSED both,
   METADATA shows `License-Expression: MIT` + URLs. Tests unchanged **325 pass**.
-  **Not committed/pushed** — README.en.md images only resolve after pushing
-  `docs/media/` to `main`.
+  **Committed/pushed 2026-12-23 (a20c9e9)** — README.en.md raw image URLs
+  verified 200 from `main`.
 
-- **2026-12-23 — 👄 Lip-sync lag fix for long replies (uncommitted)**: user
+- **2026-12-23 — 👄 Lip-sync lag fix for long replies (committed a20c9e9)**: user
   reported "speech and lips are not in sync — the lip movement is about 3 s
   late". Root cause reproduced with the real pipeline (real `NaraSpeaker` +
   real `LocalSpeakerSink` on BlackHole + hub + viewer): Nara synthesizes
@@ -648,10 +648,10 @@ unreachable.
   sink plays 607.682 → 635.940 (all 10 chunks, 28.26 s), viewer mouth
   607.859 → 635.752 (was: silent until +8.3 s, audio ended at +23.1 s).
   Tests 324 → **325 pass**. Build `index-B7GY0OtK.js` (1.35 MB). GUI server
-  restarted (`De0W8g`). Docs updated. **Not committed/pushed.**
+  restarted (`De0W8g`). Docs updated. **Committed/pushed 2026-12-23 (a20c9e9).**
 
 - **2026-12-23 — 👄 Lip-sync v2 — lips visibly move with the robot's speech
-  (uncommitted)**: user asked to continue so the lips move when the avatar
+  (committed a20c9e9)**: user asked to continue so the lips move when the avatar
   speaks. Two real causes: (1) the old mouth animation gave one viseme the
   loudness level and cycled a fixed 10-step pattern at 8/s — on models with
   a subtle `aa` shape (the VRM 1.0 test model) the mouth barely opened, and
@@ -685,8 +685,8 @@ unreachable.
   both VRMs show visibly open / round / teeth mouth frames
   (`lipv2_grid.png`, `lipv20_grid.png`), reaction clip still lip-syncs
   (`plays` 1, bubble shown), 0 console errors. Build `index-CrH2aC8R.js`
-  (1.35 MB). Docs updated. **Not committed/pushed.**
-- **2026-12-23 — 🤖 Tier-3 LLM poke replies (uncommitted)**: when the avatar
+  (1.35 MB). Docs updated. **Committed/pushed 2026-12-23 (a20c9e9).**
+- **2026-12-23 — 🤖 Tier-3 LLM poke replies (committed a20c9e9)**: when the avatar
   is poked, the server now asks the same Ollama model the My Robots mode
   uses for a short in-character reply, translates it to Burmese, caches a
   voice clip and the viewer swaps the canned bubble/text for it.
@@ -743,7 +743,7 @@ unreachable.
   `index-CyH_eAQx.js` (1.35 MB). Docs updated (PROJECT_STATE, AGENTS,
   README.md, README.en.md, GUI_GUIDE, MODELS_USAGE, memory). **Not
   committed/pushed.**
-- **2026-12-23 — 🎥 Home camera re-framed (user request) (uncommitted)**: the
+- **2026-12-23 — 🎥 Home camera re-framed (user request) (committed a20c9e9)**: the
   avatar used to sit low with a lot of empty space above (home was
   `pos (0, 0.3, 2.35)` → `target (0, 0.1, 0)`; head top at ~29% of the
   frame). New home: `pos (0, 0.24, 1.8)` → `target (0, -0.03, 0)` → head
@@ -770,7 +770,7 @@ unreachable.
   `62_home_portrait.png`, `54_poke_*.png`. Build `index-Bkbx_Q5x.js`
   (1.34 MB). Tests unchanged (JS-only) — 317 pass.
 - **2026-12-23 — 👆 Interactive poke reactions + reaction voice clips (tier 1+2)
-  (uncommitted)**: the avatar reacts when the user touches it with the mouse
+  (committed a20c9e9)**: the avatar reacts when the user touches it with the mouse
   — purely visual, never touches the robot/session state.
   Backend: `avatar.py` `AVATAR_REACTION_LINES` (`head` / `face` / `body`, 2
   Burmese lines each), `avatar_voice_dir()` (`.cache/avatar/voice`),
@@ -813,7 +813,7 @@ unreachable.
   model has no `surprised` preset (bubble + body jolt + voice still work).
   Screenshots `50_poke_*.png`, `51_head_dbg_*.png`, `52_poke_*.png`,
   `53_vrm0_hover.png`.
-- **2026-12-23 — 🗑 Delete avatar model (viewer + GUI) (uncommitted)**:
+- **2026-12-23 — 🗑 Delete avatar model (viewer + GUI) (committed a20c9e9)**:
   users can remove models they no longer want from `.cache/avatar`.
   `avatar.py`: `delete_avatar_model(name)` — validates the name with the same
   `_clean_avatar_filename` rules (no separators/dotfiles, `.vrm` only),
@@ -843,7 +843,7 @@ unreachable.
   `index--51nYVkz.js` (1.34 MB) / CSS 8.30 KB. **Not committed/pushed yet.**
 
 - **2026-12-23 — Avatar viewer camera controls (orbit / pan / zoom)
-  (uncommitted)**: the viewer camera is no longer fixed — new
+  (committed a20c9e9)**: the viewer camera is no longer fixed — new
   `avatar/src/components/CameraControls.jsx` wraps three's `OrbitControls` on
   the R3F camera/canvas: **left-drag orbit**, **right-drag pan**
   (`screenSpacePanning`), **wheel / pinch zoom**, touch one-finger orbit +
