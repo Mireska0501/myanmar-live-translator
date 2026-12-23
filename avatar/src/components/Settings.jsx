@@ -13,16 +13,28 @@ export default function Settings({ config, onConfig }) {
   const resetCamera = useAvatarStore((state) => state.resetCamera);
   return (
     <div className="settings-wrap">
-      <button
-        type="button"
-        className={`settings-btn${open ? " open" : ""}`}
-        onClick={() => setOpen((value) => !value)}
-        aria-label="Settings"
-        aria-expanded={open}
-        title="Settings / ဆက်တင်"
-      >
-        ⚙️
-      </button>
+      <div className="settings-bar">
+        <a
+          className="donate-btn"
+          href="https://donate-win.netlify.app/"
+          target="_blank"
+          rel="noopener noreferrer"
+          title="☕ လက်ဖက်ရည်တိုက်ရန် — donate-win.netlify.app"
+          aria-label="☕ လက်ဖက်ရည်တိုက်ရန် (Donate)"
+        >
+          ☕ <span>လက်ဖက်ရည်တိုက်ရန်</span>
+        </a>
+        <button
+          type="button"
+          className={`settings-btn${open ? " open" : ""}`}
+          onClick={() => setOpen((value) => !value)}
+          aria-label="Settings"
+          aria-expanded={open}
+          title="Settings / ဆက်တင်"
+        >
+          ⚙️
+        </button>
+      </div>
       {open ? (
         <div className="settings-panel" role="dialog" aria-label="Settings">
           <div className="settings-title">ဆက်တင် · Settings</div>
@@ -62,6 +74,19 @@ export default function Settings({ config, onConfig }) {
           >
             ⟲ ကြည့်ပုံ ပြန်ထားရန် (Reset view)
           </button>
+          <div className="settings-divider" />
+          <div className="settings-label">
+            ☕ ပံ့ပိုးရန် / Support
+            <small>ပံ့ပိုးတာက လုံးဝ ဆန္ဒအလျောက်ပါ — app နဲ့ feature အားလုံး အခမဲ့ပါ</small>
+          </div>
+          <a
+            className="model-upload-btn donate-link"
+            href="https://donate-win.netlify.app/"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            ☕ လက်ဖက်ရည်တိုက်ရန် — donate-win.netlify.app ↗
+          </a>
         </div>
       ) : null}
     </div>

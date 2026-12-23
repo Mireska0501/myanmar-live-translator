@@ -176,6 +176,7 @@ answers with audio-driven lip-sync, emotions and poke reactions.
   before translation, TTS and history and drives the avatar's facial
   expression plus small per-mood head / torso / arm posture changes (resets
   to neutral on a new turn). Hand motion is a future step.
+- **☕ Donate link in the viewer**: the avatar page shows a **☕ လက်ဖက်ရည်တိုက်ရန်** button at the top-right (next to ⚙️) and a support link inside ⚙️ Settings; both open <https://donate-win.netlify.app/> in a new tab. Donations are optional — everything stays free.
 - **Push-to-talk overlay** for MY→EN and Customize Models with a mic source
   (hold the top-right button to talk, release to translate immediately;
   opt-in via the Options checkbox, off by default; drag its top bar to move

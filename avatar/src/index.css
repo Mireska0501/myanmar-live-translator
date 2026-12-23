@@ -139,6 +139,65 @@ body {
   z-index: 4;
 }
 
+.settings-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.donate-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: rgba(64, 44, 16, 0.72);
+  border: 1px solid rgba(255, 200, 120, 0.38);
+  backdrop-filter: blur(10px);
+  color: #ffe3b8;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.35);
+  transition: border-color 0.2s ease, background 0.2s ease, transform 0.2s ease;
+}
+
+.donate-btn:hover {
+  background: rgba(96, 66, 22, 0.88);
+  border-color: rgba(255, 214, 140, 0.7);
+  transform: translateY(-1px);
+}
+
+.donate-btn:focus-visible {
+  outline: 2px solid rgba(255, 214, 140, 0.85);
+  outline-offset: 2px;
+}
+
+.donate-link {
+  display: block;
+  margin-top: 8px;
+  text-align: center;
+  text-decoration: none;
+}
+
+@media (max-width: 560px) {
+  .donate-btn span {
+    display: none;
+  }
+  .donate-btn {
+    width: 40px;
+    padding: 0;
+    justify-content: center;
+    font-size: 17px;
+  }
+  .camera-hint {
+    display: none;
+  }
+}
+
 .settings-btn {
   width: 40px;
   height: 40px;
@@ -565,7 +624,7 @@ body {
   left: 50%;
   top: 16px;
   transform: translateX(-50%);
-  max-width: calc(100vw - 140px);
+  max-width: calc(100vw - 420px);
   padding: 7px 14px;
   border-radius: 999px;
   background: rgba(12, 19, 28, 0.78);
@@ -588,6 +647,21 @@ body {
   to {
     opacity: 1;
     transform: translate(-50%, 0);
+  }
+}
+
+/* Narrow screens: the top bar (status pill + donate + gear) is full, so drop
+   the hint below it instead of squeezing it between them. */
+@media (max-width: 720px) {
+  /* The top bar (status pill + donate + gear) fills the width, so hide the
+     secondary connection chip (the status dot still shows the state) and drop
+     the hint below the bar. */
+  .conn {
+    display: none;
+  }
+  .camera-hint {
+    top: 66px;
+    max-width: calc(100vw - 32px);
   }
 }
 
