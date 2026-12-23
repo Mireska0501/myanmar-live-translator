@@ -611,7 +611,7 @@ unreachable.
   `myanmar-live-translator --help`. README.md / README.en.md: PyPI badge +
   note that pip install = Python core/CLI only (no weights, avatar viewer,
   launchers, floating window). `docs/RELEASE.md`: status block. **Committed/
-  pushed 2026-12-23 (<hash>).**
+  pushed 2026-12-23 (10fe311).**
 
 - **2026-12-23 — 📖 README.md (မြန်မာ) စနစ်တကျ ပြန်ရေးခြင်း + 🎭 avatar viewer donation link (committed 685c2e6)**: user
   asked to reorganize the cramped Burmese README into clear sections with
