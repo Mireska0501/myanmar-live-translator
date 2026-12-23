@@ -597,6 +597,25 @@ unreachable.
 
 ## 6. Recent changes (newest first)
 
+- **2026-12-23 — 📖 README.md (မြန်မာ) စနစ်တကျ ပြန်ရေးခြင်း + 🎭 avatar viewer donation link (committed 685c2e6)**: user
+  asked to reorganize the cramped Burmese README into clear sections with
+  headings and short "ဘာကြောင့်" explanations, then (mid-task) to add the
+  donation site to the React avatar website. `README.md` rewritten (~786
+  lines, 13 tables): TOC with verified anchors, Highlights, Use cases split
+  into 7 sub-sections, Requirements table, Quick start, Modes table, EN→MY /
+  MY→EN pipelines (ASR 3 options, utterance-timing table, translator,
+  BlackHole 16ch), Audio output, Web GUI (Customize / Both / PTT / Write /
+  Diagnostics / guards), My Robots, 3D Avatar (+ ☕ Donate), BlackHole setup,
+  Audio-only stream, Tunables + env table, Models, Tests (325), Privacy,
+  Support, Docs map. Avatar: `Settings.jsx` top-right
+  `☕ လက်ဖက်ရည်တိုက်ရန်` pill (`https://donate-win.netlify.app/`, new tab) +
+  Support link inside the ⚙️ panel; CSS `.settings-bar` / `.donate-btn` /
+  `.donate-link`, narrow screens collapse (icon-only ≤560 px, `.conn` hidden
+  ≤720 px, camera hint moved/hidden). Build `index-C8k2WTFd.js` +
+  `index-D6Wwn4G3.css`; `test_avatar.py` 25 pass; Playwright at 1100/900/480
+  px — no overlap, links `target=_blank`. `README.en.md` adds the donate
+  bullet. **Committed/pushed 2026-12-23 (685c2e6).**
+
 - **2026-12-23 — README showcase media + PyPI packaging (committed a20c9e9)**: user
   asked to make the README more attractive (with the Unitree G1 robot VRM they
   added to `.cache/avatar/UnitreeG1Robot.vrm`) and to prepare PyPI packaging +
