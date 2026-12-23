@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import os
+import queue
 import re
-import select
 import subprocess
+import sys
+import threading
 import time
 from pathlib import Path
 from typing import TextIO
@@ -18,7 +20,27 @@ TARGET = "mya_Mymr"
 
 
 def cli_path() -> Path:
-    return Path(os.environ.get("VOXNEXUS_CLI", str(DEFAULT_CLI)))
+    """Path of the VoxNexus CLI binary for this platform.
+
+    On Windows the binary is ``voxnexus-mt-cli.exe``; MSVC multi-config
+    builds put it in ``build/bin/Release/``, single-config (Ninja) builds
+    in ``build/bin/``.  Prefer the one that exists, else the Release path
+    (so the "not found" error names the usual location).
+    """
+
+    override = os.environ.get("VOXNEXUS_CLI")
+    if override:
+        return Path(override)
+    if sys.platform == "win32":
+        base = PROJECT_ROOT / "third_party/voxnexus-mt.cpp/build/bin"
+        for candidate in (
+            base / "Release/voxnexus-mt-cli.exe",
+            base / "voxnexus-mt-cli.exe",
+        ):
+            if candidate.exists():
+                return candidate
+        return base / "Release/voxnexus-mt-cli.exe"
+    return Path(str(DEFAULT_CLI))
 
 
 def model_path() -> Path:
@@ -68,6 +90,11 @@ class Translator:
         self._process: subprocess.Popen[str] | None = None
         self._calls = 0
         self.last_latency = 0.0
+        # Lines read from the CLI's stdout by a background thread.  The
+        # original code used select.select() on the pipe, which only works
+        # on sockets on Windows; a reader thread + queue works everywhere.
+        self._lines: queue.Queue[str | None] = queue.Queue()
+        self._reader: threading.Thread | None = None
 
     def start(self) -> None:
         if self._process is not None:
@@ -90,6 +117,25 @@ class Translator:
             text=True,
             bufsize=1,
         )
+        self._reader = threading.Thread(
+            target=self._pump_stdout,
+            args=(self._process,),
+            daemon=True,
+            name="voxnexus-reader",
+        )
+        self._reader.start()
+
+    def _pump_stdout(self, process: subprocess.Popen[str]) -> None:
+        """Feed stdout lines into the queue; None marks end-of-stream."""
+
+        try:
+            assert process.stdout is not None
+            for line in process.stdout:
+                self._lines.put(line)
+        except (OSError, ValueError):
+            pass
+        finally:
+            self._lines.put(None)
 
     def translate(self, text: str) -> str:
         if not text.strip():
@@ -105,10 +151,12 @@ class Translator:
         process.stdin.write(text.replace("\n", " ") + "\n")
         process.stdin.flush()
         limit = self.first_timeout if self._calls == 0 else self.timeout
-        ready, _, _ = select.select([process.stdout], [], [], limit)
-        if not ready:
+        try:
+            line = self._lines.get(timeout=limit)
+        except queue.Empty:
             raise TranslatorError(f"translation timed out after {limit:.0f}s")
-        line = process.stdout.readline()
+        if line is None:
+            raise TranslatorError(self._stderr(process) or "translator closed stdout")
         self._calls += 1
         if not line:
             raise TranslatorError(self._stderr(process) or "translator closed stdout")

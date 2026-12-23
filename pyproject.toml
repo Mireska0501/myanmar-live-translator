@@ -48,6 +48,25 @@ dependencies = [
 [project.optional-dependencies]
 gui = ["gradio>=4.0"]
 test = ["pytest>=8"]
+# Windows (and Linux) port: everything the portable pipeline needs.
+# MLX packages are macOS-only and deliberately NOT listed here.
+# Notes: pyidaungsu needs a C++ compiler (fasttext); spacy's
+# en_core_web_sm model is a separate download (python -m spacy download
+# en_core_web_sm).  ffmpeg must be on PATH (winget install Gyan.FFmpeg).
+windows = [
+    "torch",
+    "openai-whisper",
+    "onnxruntime",
+    "sentencepiece",
+    "transformers",
+    "misaki",
+    "num2words",
+    "spacy",
+    "phonemizer-fork",
+    "espeakng-loader",
+    "pyidaungsu",
+    "gradio>=4.0",
+]
 
 [project.scripts]
 myanmar-live-translator = "myanmar_live_translator.cli:main"

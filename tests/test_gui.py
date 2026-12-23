@@ -12,6 +12,16 @@ from myanmar_live_translator.gui import (
     parse_mic_choice,
     parse_speaker_choice,
 )
+from myanmar_live_translator.platform_support import (
+    default_en_asr_id,
+    default_tts_for_target,
+)
+
+# Platform defaults (Windows/Linux port): macOS keeps the original MLX
+# models; elsewhere the portable replacements are the defaults.
+EN_ASR = default_en_asr_id()  # "qwen3" on macOS, "whisper" elsewhere
+EN_TTS = default_tts_for_target("en")  # "kokoro" on macOS, "nara" elsewhere
+MY_TTS = default_tts_for_target("my")  # "howard" on macOS, "nara" elsewhere
 
 
 @pytest.fixture(autouse=True)
@@ -626,8 +636,8 @@ def test_custom_direction_radio_option_and_hidden_model_group(tmp_path, monkeypa
     assert "en" in output_values and "my" in output_values and "ja" in output_values
     # Default selection: English -> မြန်မာ with the models that support it.
     assert source["value"] == "en" and target["value"] == "my"
-    assert [value for _, value in asr["choices"]] == ["qwen3", "raj", "nara_sar"]
-    assert asr["value"] == "qwen3"
+    assert [value for _, value in asr["choices"]] == ["qwen3", "whisper", "raj", "nara_sar"]
+    assert asr["value"] == EN_ASR
     # Both translator models and both TTS models are offered for EN <-> MY.
     assert [value for _, value in translator["choices"]] == [
         "voxnexus",
@@ -645,18 +655,18 @@ def test_effective_direction_and_defaults():
     assert gui.effective_direction("custom", "nara_sar") == "my2en"
     assert gui.effective_direction("my2en", "qwen3") == "my2en"
     assert gui.effective_direction("en2my", "frecoco") == "en2my"
-    assert gui.default_asr_for("en") == "qwen3"
-    assert gui.default_asr_for("ja") == "qwen3"
+    assert gui.default_asr_for("en") == EN_ASR
+    assert gui.default_asr_for("ja") == EN_ASR
     assert gui.default_asr_for("my") == "frecoco"
-    assert gui.default_tts_for("en") == "kokoro"
-    assert gui.default_tts_for("my") == "howard"
+    assert gui.default_tts_for("en") == EN_TTS
+    assert gui.default_tts_for("my") == MY_TTS
     assert gui.default_tts_for("ja") == "off"
 
 
 def test_asr_choices_follow_input_language():
-    assert [v for _, v in gui.asr_choices_for("en")] == ["qwen3", "raj", "nara_sar"]
+    assert [v for _, v in gui.asr_choices_for("en")] == ["qwen3", "whisper", "raj", "nara_sar"]
     assert [v for _, v in gui.asr_choices_for("my")] == ["frecoco", "raj", "nara_sar"]
-    assert [v for _, v in gui.asr_choices_for("ja")] == ["qwen3"]
+    assert [v for _, v in gui.asr_choices_for("ja")] == ["qwen3", "whisper"]
     # Every offered input language has at least one ASR.
     for code in gui.INPUT_LANGUAGES:
         assert gui.asr_choices_for(code), code
@@ -749,7 +759,7 @@ def test_resolve_custom_models_language_aware():
             "tts": "howard",
         }
     )
-    assert resolved["asr"] == "qwen3"
+    assert resolved["asr"] == EN_ASR
     resolved = gui.resolve_custom_models(
         {
             "source": "my",
@@ -789,16 +799,16 @@ def test_resolve_custom_models_language_aware():
     ) == {
         "source": "en",
         "target": "my",
-        "asr": "qwen3",
+        "asr": EN_ASR,
         "translator": "voxnexus",
-        "tts": "howard",
+        "tts": MY_TTS,
     }
     assert gui.resolve_custom_models({}) == {
         "source": "en",
         "target": "my",
-        "asr": "qwen3",
+        "asr": EN_ASR,
         "translator": "voxnexus",
-        "tts": "howard",
+        "tts": MY_TTS,
     }
     # Old saved selections without source/target keep their old meaning.
     assert gui.resolve_custom_models(
@@ -823,7 +833,7 @@ def test_resolve_custom_models_language_aware():
 
 def test_custom_selection_updates_dropdowns_by_language():
     state = gui.custom_selection("en", "my", "qwen3", "voxnexus", "howard")
-    assert [v for _, v in state["asr_choices"]] == ["qwen3", "raj", "nara_sar"]
+    assert [v for _, v in state["asr_choices"]] == ["qwen3", "whisper", "raj", "nara_sar"]
     assert state["translator_value"] == "voxnexus"
     assert state["tts_value"] == "howard"
     assert state["tts_interactive"] is True
@@ -847,7 +857,7 @@ def test_custom_selection_updates_dropdowns_by_language():
     assert state["tts_value"] == "howard"
     assert state["tts_interactive"] is False
     state = gui.custom_selection("en", "my", "qwen3", "off", "off")
-    assert state["tts_value"] == "howard"
+    assert state["tts_value"] == MY_TTS
     assert state["tts_interactive"] is False
     # TTS can still be turned off deliberately while translating.
     state = gui.custom_selection("en", "my", "qwen3", "voxnexus", "off")
@@ -856,8 +866,8 @@ def test_custom_selection_updates_dropdowns_by_language():
 
 
 def test_tts_after_target_change_follows_new_language_voice():
-    assert gui.tts_after_target_change("howard", "en") == "kokoro"
-    assert gui.tts_after_target_change("kokoro", "my") == "howard"
+    assert gui.tts_after_target_change("howard", "en") == EN_TTS
+    assert gui.tts_after_target_change("kokoro", "my") == MY_TTS
     assert gui.tts_after_target_change("kokoro", "ja") == "off"
     assert gui.tts_after_target_change("howard", "ja") == "off"
     assert gui.tts_after_target_change("howard", "my") == "howard"
@@ -1127,7 +1137,7 @@ def test_save_and_load_custom_models_roundtrip(tmp_path):
         "target": "my",
         "asr": "qwen3",
         "translator": "voxnexus",
-        "tts": "howard",
+        "tts": MY_TTS,
     }
     assert gui.load_custom_models(path=path) == saved
     # A selection saved before the language pickers existed still loads.
@@ -1149,9 +1159,9 @@ def test_load_custom_models_falls_back_on_missing_or_corrupt_file(tmp_path):
     defaults = {
         "source": "en",
         "target": "my",
-        "asr": "qwen3",
+        "asr": EN_ASR,
         "translator": "voxnexus",
-        "tts": "howard",
+        "tts": MY_TTS,
     }
     assert gui.load_custom_models(path=path) == defaults
     path.write_text("{not json", encoding="utf-8")
@@ -1232,7 +1242,7 @@ def test_build_ui_reloads_custom_models_on_page_load(tmp_path, monkeypatch):
     assert source["value"] == "ja"
     assert target["value"] == "ko"
     assert asr["value"] == "qwen3"
-    assert [value for _, value in asr["choices"]] == ["qwen3"]
+    assert [value for _, value in asr["choices"]] == ["qwen3", "whisper"]
     assert translator["value"] == "voxnexus"
     assert [value for _, value in translator["choices"]] == ["voxnexus", "off"]
     assert tts["value"] == "off"
@@ -1629,8 +1639,8 @@ def test_tts_after_target_change_keeps_nara_for_en_and_my():
     assert gui.tts_after_target_change("nara", "my") == "nara"
     assert gui.tts_after_target_change("nara", "en") == "nara"
     assert gui.tts_after_target_change("nara", "ja") == "off"
-    assert gui.tts_after_target_change("howard", "en") == "kokoro"
-    assert gui.tts_after_target_change("kokoro", "my") == "howard"
+    assert gui.tts_after_target_change("howard", "en") == EN_TTS
+    assert gui.tts_after_target_change("kokoro", "my") == MY_TTS
     assert gui.tts_after_target_change("off", "en") == "off"
 
 
@@ -1865,8 +1875,8 @@ def test_custom_model_dropdowns_accept_stale_values():
 
 def test_both_models_defaults_choices_and_fallbacks():
     assert gui.resolve_both_models() == {
-        "en2my": {"asr": "qwen3", "translator": "mytranslation", "tts": "nara"},
-        "my2en": {"asr": "frecoco", "translator": "myanmar", "tts": "kokoro"},
+        "en2my": {"asr": EN_ASR, "translator": "mytranslation", "tts": "nara"},
+        "my2en": {"asr": "frecoco", "translator": "myanmar", "tts": EN_TTS},
     }
     resolved = gui.resolve_both_models(
         {
@@ -1875,7 +1885,7 @@ def test_both_models_defaults_choices_and_fallbacks():
         }
     )
     assert resolved["en2my"] == {
-        "asr": "qwen3",
+        "asr": EN_ASR,
         "translator": "myanmar",
         "tts": "howard",
     }
@@ -1893,7 +1903,7 @@ def test_both_models_defaults_choices_and_fallbacks():
     )
     assert bad == gui.resolve_both_models()
     choices = gui.both_model_choices()
-    assert [v for _, v in choices["en_asr"]] == ["qwen3"]
+    assert [v for _, v in choices["en_asr"]] == ["qwen3", "whisper"]
     assert [v for _, v in choices["en_translator"]] == [
         "voxnexus",
         "myanmar",
@@ -1908,7 +1918,7 @@ def test_both_models_defaults_choices_and_fallbacks():
     ]
     assert [v for _, v in choices["my_tts"]] == ["kokoro", "nara", "off"]
     note = gui.both_note_markdown()
-    assert "Qwen3-ASR" in note
+    assert ("Qwen3-ASR" if EN_ASR == "qwen3" else "whisper") in note
     assert "MyTranslation-300M-Base" in note
     assert "MyanmarTranslator-210M-Pro" in note
     assert "AirPods" in note
@@ -2031,7 +2041,7 @@ def test_session_start_both_runs_two_independent_legs(monkeypatch):
     assert en_args[3] == 0
     assert en_kwargs["direction"] == "en2my"
     assert en_kwargs["models"] == {
-        "asr": "qwen3",
+        "asr": EN_ASR,
         "translator": "mytranslation",
         "tts": "nara",
     }
@@ -2227,8 +2237,8 @@ def test_build_ui_restores_saved_both_models_and_page_load(tmp_path, monkeypatch
     my_asr = dropdowns["Both · MY→EN ASR"]
     my_translator = dropdowns["Both · MY→EN Translator"]
     my_tts = dropdowns["Both · MY→EN TTS"]
-    assert en_asr["value"] == "qwen3"
-    assert [v for _, v in en_asr["choices"]] == ["qwen3"]
+    assert en_asr["value"] == EN_ASR
+    assert [v for _, v in en_asr["choices"]] == ["qwen3", "whisper"]
     assert en_translator["value"] == "myanmar"
     assert en_tts["value"] == "nara"
     assert my_asr["value"] == "raj"
@@ -2254,7 +2264,7 @@ def test_build_ui_restores_saved_both_models_and_page_load(tmp_path, monkeypatch
     assert len(next(f for f in demo.fns.values() if f.fn is load_fn).outputs) == 7
     updates = load_fn()
     assert [u["value"] for u in updates[:6]] == [
-        "qwen3",
+        EN_ASR,
         "myanmar",
         "nara",
         "raj",
@@ -2752,7 +2762,7 @@ def _patch_en2my_devices(monkeypatch):
             return self
 
     monkeypatch.setattr(gui, "SoundDeviceSource", FakeSource)
-    monkeypatch.setattr(gui, "Transcriber", FakeTranscriber)
+    monkeypatch.setattr(gui, "make_transcriber", FakeTranscriber)
 
 
 def test_run_custom_en2my_ptt_starts_overlay_and_passes_gate(monkeypatch):

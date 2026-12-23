@@ -19,7 +19,11 @@ from myanmar_live_translator.ollama_client import (
     normalize_url,
     strip_thinking,
 )
+from myanmar_live_translator.platform_support import default_tts_for_target
 from myanmar_live_translator.robots import RobotTranslator
+
+# Platform default MY TTS ("howard" on macOS, "nara" elsewhere).
+MY_TTS = default_tts_for_target("my")
 
 
 @pytest.fixture(autouse=True)
@@ -513,7 +517,7 @@ def test_robots_settings_roundtrip_and_defaults(tmp_path):
     assert bad["asr"] == "frecoco"
     assert bad["translator_in"] == "voxnexus"
     assert bad["translator_out"] == "voxnexus"
-    assert bad["tts"] == "howard"
+    assert bad["tts"] == MY_TTS
     assert bad["url"] == "http://127.0.0.1:11434"
     assert bad["model"] == "bonsai-2:4b"
     assert bad["prompt"] == robots.DEFAULT_PROMPT

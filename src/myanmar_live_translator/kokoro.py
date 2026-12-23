@@ -10,6 +10,7 @@ from __future__ import annotations
 import gc
 import os
 import re
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -59,10 +60,21 @@ class KokoroSpeaker:
     def load(self) -> KokoroSpeaker:
         if self._model is not None:
             return self
+        try:
+            from mlx_audio.tts.utils import load_model
+        except ImportError:
+            # No MLX here (and no test double injected): explain why
+            # instead of surfacing a bare ImportError.  On macOS the
+            # ImportError is re-raised unchanged.
+            if sys.platform != "darwin":
+                raise RuntimeError(
+                    "Kokoro-82M here is an MLX model and runs on Apple Silicon "
+                    "only. On Windows use Nara Mini v1 (TTS=nara, ONNX CPU) "
+                    "instead."
+                ) from None
+            raise
         prepare_espeak()
         os.environ.setdefault("HF_HOME", str(PROJECT_ROOT / ".cache/huggingface"))
-        from mlx_audio.tts.utils import load_model
-
         self._model = load_model(str(self.model_dir))
         return self
 

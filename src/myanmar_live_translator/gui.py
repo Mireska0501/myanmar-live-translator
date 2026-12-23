@@ -17,7 +17,14 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-from .asr import Transcriber
+from .asr import make_transcriber
+from .platform_support import (
+    IS_MAC,
+    SYSTEM_AUDIO_LABEL,
+    default_en_asr_id,
+    default_tts_for_target,
+    system_audio_help,
+)
 from .avatar import (
     AvatarUploadError,
     avatar_config,
@@ -59,8 +66,16 @@ UI_SETTINGS_PATH = PROJECT_ROOT / ".cache/ui_settings.json"
 BOTH_MODELS_PATH = PROJECT_ROOT / ".cache/both_models.json"
 BOTH_ROUTING_PATH = PROJECT_ROOT / ".cache/both_routing.json"
 BOTH_DEFAULT_MODELS: dict[str, dict[str, str]] = {
-    "en2my": {"asr": "qwen3", "translator": "mytranslation", "tts": "nara"},
-    "my2en": {"asr": "frecoco", "translator": "myanmar", "tts": "kokoro"},
+    "en2my": {
+        "asr": default_en_asr_id(),
+        "translator": "mytranslation",
+        "tts": "nara",
+    },
+    "my2en": {
+        "asr": "frecoco",
+        "translator": "myanmar",
+        "tts": "kokoro" if IS_MAC else "nara",
+    },
 }
 BOTH_DEFAULT_ROUTING: dict[str, str] = {
     "mic": "default",
@@ -77,7 +92,7 @@ ROBOTS_DEFAULT_MODELS: dict[str, Any] = {
     "asr": "frecoco",
     "translator_in": "voxnexus",
     "translator_out": "voxnexus",
-    "tts": "howard",
+    "tts": "howard" if IS_MAC else "nara",
     "url": ROBOT_DEFAULT_URL,
     "model": ROBOT_DEFAULT_MODEL,
     "prompt": ROBOT_DEFAULT_PROMPT,
@@ -440,15 +455,24 @@ OUTPUT_LANGUAGES: list[str] = [
 
 ASR_MODEL_CHOICES: list[tuple[str, str]] = [
     ("Qwen3-ASR-0.6B — ဘာသာစကား ၃၀ (MLX)", "qwen3"),
+    ("Whisper tiny — ဘာသာစကား ၃၀ (PyTorch CPU)", "whisper"),
     ("freococo/myanmar_asr — မြန်မာ (အမြန်, CPU)", "frecoco"),
     ("Raj-0.6B — မြန်မာ + English (streaming, MLX)", "raj"),
     ("Nara SAR — မြန်မာ + English (ONNX CPU)", "nara_sar"),
 ]
+if not IS_MAC:
+    # MLX models cannot run here: mark them so the choice is explicit.
+    ASR_MODEL_CHOICES = [
+        (label + " (macOS only)" if value in ("qwen3", "raj") else label, value)
+        for label, value in ASR_MODEL_CHOICES
+    ]
 ASR_MODEL_IDS = frozenset(value for _, value in ASR_MODEL_CHOICES)
 MY_ASR_IDS = frozenset({"frecoco", "raj", "nara_sar"})
-# Input languages each ASR model can handle.
+# Input languages each ASR model can handle.  Whisper covers the same
+# 30 languages as Qwen3-ASR here (its full list is wider).
 ASR_MODEL_LANGS: dict[str, frozenset[str]] = {
     "qwen3": frozenset(code for code, info in LANGUAGES.items() if info["qwen"]),
+    "whisper": frozenset(code for code, info in LANGUAGES.items() if info["qwen"]),
     "frecoco": frozenset({"my"}),
     "raj": frozenset({"my", "en"}),
     "nara_sar": frozenset({"my", "en"}),
@@ -470,6 +494,11 @@ TTS_MODEL_CHOICES: list[tuple[str, str]] = [
     ("Nara Mini v1 — shoon (မြန်မာ + English အသံ, local ONNX)", "nara"),
     ("Off — အသံမထုတ်", "off"),
 ]
+if not IS_MAC:
+    TTS_MODEL_CHOICES = [
+        (label + " (macOS only)" if value in ("howard", "kokoro") else label, value)
+        for label, value in TTS_MODEL_CHOICES
+    ]
 TRANSLATOR_MODEL_IDS = frozenset(value for _, value in TRANSLATOR_MODEL_CHOICES)
 TTS_MODEL_IDS = frozenset(value for _, value in TTS_MODEL_CHOICES)
 
@@ -511,15 +540,17 @@ def default_asr_for(source: str | None) -> str:
     if source == "my":
         return "frecoco"
     if source in ASR_MODEL_LANGS["qwen3"]:
-        return "qwen3"
+        # Qwen3-ASR is MLX-only; Windows/Linux use Whisper instead.
+        return "qwen3" if IS_MAC else "whisper"
     if source in ASR_MODEL_LANGS["raj"]:
         return "raj"
     return "frecoco"
 
 
 def default_tts_for(target: str | None) -> str:
-    voice = LANGUAGES.get(str(target or "").strip().lower(), {}).get("tts")
-    return str(voice) if voice else "off"
+    # Windows/Linux: Nara (ONNX CPU) is the only TTS that runs everywhere.
+    # macOS: the original per-language defaults (Howard / Kokoro).
+    return default_tts_for_target(target)
 
 
 def asr_choices_for(source: str | None) -> list[tuple[str, str]]:
@@ -602,7 +633,7 @@ def tts_after_target_change(tts: str | None, target: str | None) -> str:
     """
     current = str(tts or "").strip().lower()
     target = str(target or "").strip().lower()
-    voice = LANGUAGES.get(target, {}).get("tts")
+    voice = default_tts_for(target)
     if current in ("howard", "kokoro", "nara") and not tts_supports(current, target):
         return str(voice) if voice else "off"
     return current
@@ -656,7 +687,7 @@ def resolve_custom_models(models: dict[str, Any] | None) -> dict[str, str]:
     }
 
 
-BOTH_EN_ASR = frozenset({"qwen3"})
+BOTH_EN_ASR = frozenset({"qwen3", "whisper"})  # Whisper is the portable EN ASR (Windows/Linux).
 BOTH_EN_TRANSLATORS = frozenset({"voxnexus", "myanmar", "mytranslation"})
 BOTH_EN_TTS = frozenset({"howard", "nara", "off"})
 BOTH_MY_ASR = frozenset({"frecoco", "raj", "nara_sar"})
@@ -1902,7 +1933,7 @@ class Session:
         else:
             source_lang, target_lang = "en", "my"
             translator_choice = str(models.get("translator") or "voxnexus")
-            tts_choice = str(models.get("tts") or "howard")
+            tts_choice = str(models.get("tts") or default_tts_for("my"))
             speak_source = False
             source_code, target_code = "EN", "MY"
             source_info = LANGUAGES["en"]
@@ -1941,18 +1972,17 @@ class Session:
                 device = find_system_audio_input()
                 if device is None:
                     raise RuntimeError(
-                        "BlackHole input device မတွေ့ပါ — BlackHole 2ch install လုပ်ပြီး "
-                        "Multi-Output Device ချိန်ထားရမယ်"
+                        "System-audio input မတွေ့ပါ — " + system_audio_help()
                     )
                 system_input = device
                 source = SoundDeviceSource(device=device)
-                source_label = "System audio (BlackHole)"
+                source_label = f"System audio ({SYSTEM_AUDIO_LABEL})"
                 self.set_status("မော်ဒယ် တင်နေတယ် …")
 
             # Push-to-talk only listens while the button is held, so short
             # words (<0.5 s) should still produce a chunk on release.
             chunker = UtteranceChunker(min_seconds=0.2 if use_ptt else 0.5)
-            transcriber = Transcriber(language=str(source_info["qwen"] or "English"))
+            transcriber = make_transcriber(language=str(source_info["qwen"] or "English"))
             if not english_only and translator_choice != "none":
                 if translator_choice == "myanmar":
                     # MyanmarTranslator-210M-Pro is bidirectional: its
@@ -2213,7 +2243,7 @@ class Session:
             show_window = False
             asr_choice = models.get("asr") or None
             translator_choice = None
-            tts_choice = models.get("tts", "howard")
+            tts_choice = models.get("tts", default_tts_for("my"))
             source_code, target_code = "MY", "ROBOT-MY"
             speak_source = False
             translate = True
@@ -2231,7 +2261,7 @@ class Session:
             source_lang, target_lang = "my", "en"
             asr_choice = models.get("asr") or None
             translator_choice = models.get("translator") or None
-            tts_choice = models.get("tts", "kokoro")
+            tts_choice = models.get("tts", default_tts_for("en"))
             source_code, target_code = "MY", "EN"
             speak_source = False
         if tts_choice == "off":
@@ -2263,10 +2293,10 @@ class Session:
                 input_device = find_system_audio_input()
                 if input_device is None:
                     raise RuntimeError(
-                        "BlackHole input device မတွေ့ပါ — BlackHole 2ch install လုပ်ပါ"
+                        "System-audio input မတွေ့ပါ — " + system_audio_help()
                     )
                 source = SoundDeviceSource(device=input_device)
-                source_label = "System audio (BlackHole)"
+                source_label = f"System audio ({SYSTEM_AUDIO_LABEL})"
 
             audio_labels: list[str] = []
             sinks: list[Any] = []
@@ -3886,7 +3916,7 @@ def build_ui() -> Any:
         with gr.Row() as source_kind_row:
             source_kind = gr.Radio(
                 choices=[
-                    ("System audio (BlackHole)", "blackhole"),
+                    (f"System audio ({SYSTEM_AUDIO_LABEL})", "blackhole"),
                     ("Microphone", "mic"),
                 ],
                 value="blackhole",

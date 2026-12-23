@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import gc
 import os
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -54,8 +55,19 @@ class RajStreamingASR:
 
     def load(self) -> RajStreamingASR:
         if self._session is None:
-            from mlx_qwen3_asr import Session
-
+            try:
+                from mlx_qwen3_asr import Session
+            except ImportError:
+                # No MLX here (and no test double injected): explain why
+                # instead of surfacing a bare ImportError.  On macOS the
+                # ImportError is re-raised unchanged.
+                if sys.platform != "darwin":
+                    raise RuntimeError(
+                        "Raj-0.6B needs Apple Silicon (MLX) and cannot run on "
+                        "this platform. Use MY_ASR=frecoco (PyTorch CPU) or "
+                        "MY_ASR=nara_sar (ONNX CPU) instead."
+                    ) from None
+                raise
             self._session = Session(self.model_dir)
         return self
 
@@ -128,6 +140,9 @@ def make_my_asr(backend: str | None = None) -> object:
     """
     choice = (backend or os.environ.get("MY_ASR", "frecoco")).strip().lower()
     if choice in {"raj", "raj-0.6b", "qwen"}:
+        # Creating the object is cheap and platform-independent; the
+        # Apple Silicon requirement is enforced by RajStreamingASR.load(),
+        # which raises a clear error when MLX cannot be imported.
         return RajStreamingASR()
     if choice in {"nara_sar", "nara-sar", "narasr", "sar"}:
         from .nara_sar_asr import NaraSarASR

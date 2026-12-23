@@ -1,9 +1,16 @@
-"""Audio sources: BlackHole/system input via sounddevice, or a WAV file."""
+"""Audio sources: loopback/system input via sounddevice, or a WAV file.
+
+On macOS the system-audio input is BlackHole.  On Windows it is VB-Audio
+Cable (``CABLE Output`` input) or Stereo Mix — PortAudio has no WASAPI
+loopback flag exposed through sounddevice, so a virtual cable is the
+reliable route.  See WINDOWS.md for the setup.
+"""
 
 from __future__ import annotations
 
 import queue
 import subprocess
+import sys
 import threading
 import wave
 from pathlib import Path
@@ -170,12 +177,35 @@ def virtual_output_devices() -> list[tuple[int, str]]:
 
 
 def find_system_audio_input() -> int | None:
-    """Input device carrying system audio: prefer BlackHole 2ch.
+    """Input device carrying system audio.
 
-    With several BlackHole instances installed (2ch + 16ch) the loopback that
-    the Multi-Output Device feeds is normally the 2ch one, so pick that first.
+    macOS: prefer BlackHole 2ch (the loopback the Multi-Output Device
+    feeds).  Windows: prefer VB-Cable's ``CABLE Output`` input, then
+    Stereo Mix, then any other virtual/loopback input.  Returns None when
+    no such device exists.
     """
-    candidates: list[tuple[int, str]] = []
+
+    if sys.platform == "win32":
+        candidates: list[tuple[int, str]] = []
+        for index, info in enumerate(list_devices()):
+            if int(info.get("max_input_channels", 0)) <= 0:
+                continue
+            name = str(info.get("name", ""))
+            lowered = name.lower()
+            if any(
+                keyword in lowered
+                for keyword in ("cable output", "vb-cable", "stereo mix", "loopback", "virtual")
+            ):
+                candidates.append((index, name))
+        for index, name in candidates:
+            if "cable output" in name.lower():
+                return index
+        for index, name in candidates:
+            if "stereo mix" in name.lower():
+                return index
+        return candidates[0][0] if candidates else None
+
+    candidates = []
     for index, info in enumerate(list_devices()):
         if int(info.get("max_input_channels", 0)) <= 0:
             continue

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import queue
+import sys
 import threading
 import time
 from pathlib import Path
@@ -59,7 +60,19 @@ def local_output_device() -> int | None:
         if int(info.get("max_output_channels", 0)) <= 0:
             continue
         name = str(info.get("name", "")).lower()
-        if "blackhole" in name or "multi-output" in name:
+        # Never pick a virtual-cable / loopback sink as the "local speaker":
+        # on Windows that is "CABLE Input (VB-Audio Virtual Cable)".
+        if any(
+            token in name
+            for token in (
+                "blackhole",
+                "multi-output",
+                "cable",
+                "vb-cable",
+                "virtual",
+                "loopback",
+            )
+        ):
             continue
         return index
     return None
@@ -276,12 +289,23 @@ class HowardSpeaker:
 
     def load(self) -> Any:
         if self._model is None:
+            try:
+                from mlx_audio.tts.utils import load_model
+            except ImportError:
+                # No MLX here (and no test double injected): explain why
+                # instead of surfacing a bare ImportError.  On macOS the
+                # ImportError is re-raised unchanged.
+                if sys.platform != "darwin":
+                    raise TTSError(
+                        "Howard 0.6B is an MLX model and runs on Apple Silicon "
+                        "only. On Windows use Nara Mini v1 (TTS=nara, ONNX CPU) "
+                        "instead."
+                    ) from None
+                raise
             if not model_dir().is_dir():
                 raise TTSError(f"Howard weights not found: {model_dir()}")
             if not ref_wav().exists():
                 raise TTSError(f"Reference voice not found: {ref_wav()}")
-            from mlx_audio.tts.utils import load_model
-
             self._model = load_model(str(model_dir()))
         return self._model
 

@@ -8,7 +8,7 @@ import threading
 import time
 from typing import Any, Callable
 
-from .asr import ASR_MODEL, MockTranscriber, Transcriber
+from .asr import MockTranscriber, make_transcriber
 from .capture import (
     AudioSource,
     SoundDeviceSource,
@@ -18,6 +18,12 @@ from .capture import (
 )
 from .dedup import dedup_text
 from . import metrics
+from .platform_support import (
+    IS_MAC,
+    default_tts_for_target,
+    system_audio_help,
+    virtual_mic_help,
+)
 from .translator import Translator, TranslatorError, warm_burmese
 from .tts import HowardSpeaker
 from .ui import SubtitleWindow, SubtitleWindowError
@@ -32,18 +38,30 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--source",
-        choices=["auto", "blackhole", "mic", "file"],
+        choices=["auto", "blackhole", "loopback", "mic", "file"],
         default="auto",
-        help="auto uses BlackHole if present, otherwise the default input",
+        help=(
+            "auto uses the system-audio input if present (BlackHole on Mac, "
+            "VB-Cable / Stereo Mix on Windows), otherwise the default input; "
+            "loopback forces the system-audio input"
+        ),
     )
     parser.add_argument("--file", help="audio file for --source file")
     parser.add_argument("--device", help="sounddevice name fragment or index")
     parser.add_argument("--list-devices", action="store_true")
-    parser.add_argument("--no-asr", action="store_true", help="test capture without MLX")
+    parser.add_argument("--no-asr", action="store_true", help="test capture without ASR")
     parser.add_argument(
         "--debug", action="store_true", help="print input audio level once per second"
     )
-    parser.add_argument("--model", default=ASR_MODEL)
+    parser.add_argument(
+        "--model",
+        default=None,
+        help=(
+            "ASR model (MLX Qwen3-ASR name on Mac, Whisper model on "
+            "Windows/Linux; default: mlx-community/Qwen3-ASR-0.6B-8bit on "
+            "Mac, tiny Whisper on Windows/Linux)"
+        ),
+    )
     parser.add_argument("--language", default="English")
     parser.add_argument("--chunk-max", type=float, default=4.0)
     parser.add_argument("--min-seconds", type=float, default=0.5)
@@ -61,7 +79,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--web",
         action="store_true",
-        help="serve a LAN page for the Burmese audio stream (Howard TTS on this Mac)",
+        help=(
+            "serve a LAN page for the Burmese audio stream "
+            "(Nara TTS on Windows/Linux, Howard TTS on Mac)"
+        ),
     )
     parser.add_argument("--web-host", default="0.0.0.0")
     parser.add_argument("--web-port", type=int, default=8765)
@@ -84,9 +105,30 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--virtual-device",
-        help="MY->EN output virtual device (name fragment or index); default auto BlackHole",
+        help=(
+            "MY->EN output virtual device (name fragment or index); "
+            "default auto virtual device (BlackHole on Mac, VB-Cable on "
+            "Windows)"
+        ),
     )
     return parser
+
+
+def _system_audio_or_exit(source: str) -> int | None:
+    """Resolve the system-audio (loopback) input, or exit when forced.
+
+    ``source`` is ``"blackhole"`` (explicit loopback request) or ``"auto"``
+    (loopback preferred, default input as fallback).  The device name in
+    the messages is platform-specific: BlackHole on Mac, VB-Cable /
+    Stereo Mix on Windows.
+    """
+
+    device = find_system_audio_input()
+    if device is None and source in {"blackhole", "loopback"}:
+        raise SystemExit(f"System-audio input device not found. {system_audio_help()}")
+    if device is None:
+        print("Warning: system-audio input not found; using the default input device.")
+    return device
 
 
 def _resolve_source(args: argparse.Namespace) -> AudioSource:
@@ -99,14 +141,8 @@ def _resolve_source(args: argparse.Namespace) -> AudioSource:
         device: int | None = (
             int(args.device) if args.device.isdigit() else _device_by_name(args.device)
         )
-    elif args.source in {"auto", "blackhole"}:
-        device = find_system_audio_input()
-        if device is None and args.source == "blackhole":
-            raise SystemExit(
-                "BlackHole input device not found. Install it with: brew install --cask blackhole-2ch"
-            )
-        if device is None:
-            print("Warning: BlackHole not found; using the default input device.")
+    elif args.source in {"auto", "blackhole", "loopback"}:
+        device = _system_audio_or_exit(args.source)
     else:
         device = None
     return SoundDeviceSource(device=device)
@@ -389,7 +425,6 @@ def _handle_text(
 def _main_my2en(args: argparse.Namespace) -> int:
     """Burmese speech (mic or system audio) -> English voice into a virtual mic / stream."""
     from .capture import find_virtual_output, virtual_output_devices
-    from .kokoro import KokoroSpeaker
     from .my_asr import make_my_asr
     from .my_pipeline import run_my_to_en
     from .my_translator import make_my_translator
@@ -401,18 +436,13 @@ def _main_my2en(args: argparse.Namespace) -> int:
         if not args.file:
             raise SystemExit("--source file requires --file PATH")
         source: AudioSource = WavFileSource(args.file)
-    elif args.source in ("auto", "blackhole"):
+    elif args.source in ("auto", "blackhole", "loopback"):
         if args.device:
             input_device = (
                 int(args.device) if args.device.isdigit() else _device_by_name(args.device)
             )
         else:
-            input_device = find_system_audio_input()
-        if input_device is None:
-            if args.source == "blackhole":
-                raise SystemExit(
-                    "BlackHole input device not found. Install it with: brew install --cask blackhole-2ch"
-                )
+            input_device = _system_audio_or_exit(args.source)
         source = SoundDeviceSource(device=input_device)
     else:
         device: int | None = None
@@ -428,8 +458,8 @@ def _main_my2en(args: argparse.Namespace) -> int:
             else:
                 virtual_mic = _output_device_by_name(args.virtual_device)
         elif input_device is not None:
-            # System audio input occupies one BlackHole; the English voice must
-            # go to a different virtual output device.
+            # System audio input occupies one virtual device; the English
+            # voice must go to a different virtual output device.
             virtual_mic = find_virtual_output(exclude=input_device)
         else:
             virtual_mic = find_virtual_output()
@@ -438,17 +468,16 @@ def _main_my2en(args: argparse.Namespace) -> int:
                 names = ", ".join(f"{index}: {name}" for index, name in virtual_output_devices())
                 raise SystemExit(
                     "System audio input needs a separate virtual mic output device "
-                    f"(found only: {names or 'none'}). Install another one, e.g. "
-                    "`brew install --cask blackhole-16ch`, and pass --virtual-device."
+                    f"(found only: {names or 'none'}). {virtual_mic_help()} "
+                    "and pass --virtual-device."
                 )
             raise SystemExit(
-                "BlackHole 2ch output device not found. Install it with: brew install --cask blackhole-2ch"
+                f"Virtual mic output device not found. {virtual_mic_help()}"
             )
         if input_device is not None and virtual_mic == input_device:
             raise SystemExit(
                 "System audio input and virtual mic output cannot be the same device. "
-                "Install a second virtual device (`brew install --cask blackhole-16ch`) "
-                "and pass --virtual-device, or use --source mic."
+                f"{virtual_mic_help()} and pass --virtual-device, or use --source mic."
             )
     asr = make_my_asr()
     translator: Any | None = None
@@ -459,7 +488,17 @@ def _main_my2en(args: argparse.Namespace) -> int:
     if translate:
         translator = make_my_translator()
         translator.load()
-        tts = KokoroSpeaker()
+        # MY→EN voice: Kokoro (MLX) on Mac, Nara Mini v1 (ONNX CPU) elsewhere.
+        if IS_MAC:
+            from .kokoro import KokoroSpeaker
+
+            tts = KokoroSpeaker()
+            tts_name = "Kokoro am_liam"
+        else:
+            from .nara import NaraSpeaker
+
+            tts = NaraSpeaker()
+            tts_name = "Nara Mini v1 (shoon)"
         sink = LocalSpeakerSink(device=virtual_mic, channels=2)
     if args.web:
         hub = StreamHub(mode="my2en")
@@ -485,7 +524,7 @@ def _main_my2en(args: argparse.Namespace) -> int:
             window = None
     print(
         "MY → EN listening (mic/system audio -> ASR (freococo / Raj) -> translator (VoxNexus / MyanmarTranslator / MyTranslation-300M) "
-        "-> Kokoro am_liam -> output device / stream). Press Ctrl+C to stop.",
+        f"-> {tts_name if translate else 'no TTS'} -> output device / stream). Press Ctrl+C to stop.",
         flush=True,
     )
     try:
@@ -543,7 +582,9 @@ def main(argv: list[str] | None = None) -> int:
         noise_factor=args.noise_factor,
     )
     transcriber: Any = (
-        MockTranscriber() if args.no_asr else Transcriber(model_name=args.model, language=args.language)
+        MockTranscriber()
+        if args.no_asr
+        else make_transcriber(model_name=args.model, language=args.language)
     )
     on_level = None
     if args.debug:
@@ -584,7 +625,16 @@ def main(argv: list[str] | None = None) -> int:
     server: Any | None = None
     if args.web:
         hub = StreamHub()
-        stream_worker = StreamTTSWorker(hub, HowardSpeaker(device=None))
+        # EN→MY stream voice: Howard (MLX) on Mac, Nara Mini v1 (ONNX) elsewhere.
+        if IS_MAC:
+            stream_speaker: Any = HowardSpeaker(device=None)
+            stream_tts_name = "Howard TTS"
+        else:
+            from .nara import NaraStreamSpeaker
+
+            stream_speaker = NaraStreamSpeaker()
+            stream_tts_name = "Nara TTS"
+        stream_worker = StreamTTSWorker(hub, stream_speaker)
         server = start_server(
             hub,
             host=args.web_host,
@@ -593,7 +643,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(
             f"Web audio: http://{args.web_host}:{args.web_port}/ "
-            f"(Howard TTS on server; MP3 fallback: /stream)",
+            f"({stream_tts_name} on server; MP3 fallback: /stream)",
             flush=True,
         )
 
