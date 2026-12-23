@@ -3,8 +3,9 @@
 This is a **Windows port** of
 [kowinhtike/myanmar-live-translator](https://github.com/kowinhtike/myanmar-live-translator)
 (MIT, macOS Apple Silicon only upstream). It is a feasibility / working-port
-attempt, not a finished release. Local only — do not push to GitHub, do not
-contact the author, do not open issues/PRs.
+attempt, not a finished release. Windows port maintained at
+Mireska0501/myanmar-live-translator; upstream issues/PRs belong to the
+original repo.
 
 Tested in a Linux sandbox (see §7 for what was actually proven there and
 what still needs a real Windows PC).
