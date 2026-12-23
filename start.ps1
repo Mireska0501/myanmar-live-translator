@@ -12,14 +12,19 @@ $Venv = Join-Path $Parent ".venv"
 $Py = Join-Path $Venv "Scripts\python.exe"
 
 if ($Args -contains "--setup") {
-    $pyLauncher = Get-Command py -ErrorAction SilentlyContinue
-    if (-not $pyLauncher) {
-        Write-Error "Python launcher 'py' not found. Install Python 3.11+ from python.org (tick 'Add python.exe to PATH')."
+    $launcher = "py"
+    if (-not (Get-Command py -ErrorAction SilentlyContinue)) { $launcher = "python" }
+    if (-not (Get-Command $launcher -ErrorAction SilentlyContinue)) {
+        Write-Error "Python not found. Install Python 3.11+ from python.org (tick 'Add python.exe to PATH')."
         exit 1
     }
     if (-not (Test-Path $Py)) {
-        & py -3.12 -m venv $Venv
-        if ($LASTEXITCODE -ne 0) { & py -3 -m venv $Venv }
+        if ($launcher -eq "py") {
+            & py -3.12 -m venv $Venv
+            if ($LASTEXITCODE -ne 0) { & py -3 -m venv $Venv }
+        } else {
+            & python -m venv $Venv
+        }
     }
     & $Py -m pip install --upgrade pip
     & $Py -m pip install -e "$Root[windows]"

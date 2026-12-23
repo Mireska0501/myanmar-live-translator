@@ -31,14 +31,21 @@ if "%~1"=="" (
 exit /b %ERRORLEVEL%
 
 :setup
+set "PYLAUNCHER=py"
 where py >nul 2>nul
+if %ERRORLEVEL% neq 0 set "PYLAUNCHER=python"
+where %PYLAUNCHER% >nul 2>nul
 if %ERRORLEVEL% neq 0 (
-  echo Python launcher 'py' not found. Install Python 3.11+ from python.org,
+  echo Python not found. Install Python 3.11+ from python.org,
   echo tick "Add python.exe to PATH", then run start.bat --setup again.
   exit /b 1
 )
 if not exist "%VENV%\Scripts\python.exe" (
-  py -3.12 -m venv "%VENV%" 2>nul || py -3 -m venv "%VENV%"
+  if "%PYLAUNCHER%"=="py" (
+    py -3.12 -m venv "%VENV%" 2>nul || py -3 -m venv "%VENV%"
+  ) else (
+    python -m venv "%VENV%"
+  )
 )
 "%PY%" -m pip install --upgrade pip
 "%PY%" -m pip install -e "%ROOT%[windows]"
