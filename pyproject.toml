@@ -50,9 +50,13 @@ gui = ["gradio>=4.0"]
 test = ["pytest>=8"]
 # Windows (and Linux) port: everything the portable pipeline needs.
 # MLX packages are macOS-only and deliberately NOT listed here.
-# Notes: pyidaungsu needs a C++ compiler (fasttext); spacy's
-# en_core_web_sm model is a separate download (python -m spacy download
-# en_core_web_sm).  ffmpeg must be on PATH (winget install Gyan.FFmpeg).
+# Notes: pyidaungsu is deliberately NOT listed here — it pulls in fasttext,
+# which has no prebuilt wheel for Python 3.12 on Windows and fails to build
+# from source with MSVC (pybind11 API mismatch). The code already handles its
+# absence: freococo_asr.segment_burmese() falls back to joined syllables
+# (readable, just not word-segmented). spacy's en_core_web_sm model is a
+# separate download (python -m spacy download en_core_web_sm). ffmpeg must
+# be on PATH (winget install Gyan.FFmpeg).
 windows = [
     "torch",
     "openai-whisper",
@@ -64,7 +68,6 @@ windows = [
     "spacy",
     "phonemizer-fork",
     "espeakng-loader",
-    "pyidaungsu",
     "gradio>=4.0",
 ]
 

@@ -35,8 +35,7 @@ MyTranslation, VoxNexus GGUF), the Gradio GUI, Ollama Robots mode.
 - **Git for Windows** (`git --version`).
 - **ffmpeg**: `winget install Gyan.FFmpeg` (needed for `/pcm`, `/stream` and file sources), then reopen the terminal.
 - **Visual Studio Build Tools 2022** — workload **"Desktop development with C++"**
-  (needed to build the VoxNexus C++ engine with CMake/MSVC; also needed if
-  `pyidaungsu` has to build from source). Check: `cmake --version`.
+  (needed to build the VoxNexus C++ engine with CMake/MSVC). Check: `cmake --version`.
 - **VB-Cable** (free): https://vb-audio.com/Cable/ — install, **reboot**.
 - Optional: **Ollama** (https://ollama.com) + `ollama pull bonsai-2:4b` — only for My Robots mode.
 
@@ -71,10 +70,16 @@ start.bat --setup
 
 That creates `..\.venv` and runs `pip install -e .[windows]`
 (torch CPU, openai-whisper, onnxruntime, sentencepiece, transformers,
-misaki, num2words, spacy, phonemizer-fork, espeakng-loader, pyidaungsu,
+misaki, num2words, spacy, phonemizer-fork, espeakng-loader,
 gradio). First run takes several minutes. `spacy`'s `en_core_web_sm` model
 is a separate download if Nara TTS needs it:
 `..\.venv\Scripts\python.exe -m spacy download en_core_web_sm`.
+
+> `pyidaungsu` (Burmese word segmentation) is intentionally NOT installed
+> on Windows: it pulls in `fasttext`, which has no prebuilt wheel for
+> Python 3.12 on Windows and fails to build from source with MSVC. The
+> code handles its absence — Burmese ASR text is shown with syllables
+> joined (readable, just not split into words).
 
 ### 2.4 Model weights (download only what you need)
 

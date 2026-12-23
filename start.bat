@@ -49,6 +49,10 @@ if not exist "%VENV%\Scripts\python.exe" (
 )
 "%PY%" -m pip install --upgrade pip
 "%PY%" -m pip install -e "%ROOT%[windows]"
+if %ERRORLEVEL% neq 0 (
+  echo Setup FAILED during pip install. See the error above and retry.
+  exit /b 1
+)
 echo Setup done. Model weights are NOT downloaded; see WINDOWS.md.
 exit /b 0
 

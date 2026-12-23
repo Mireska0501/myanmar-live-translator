@@ -28,6 +28,10 @@ if ($Args -contains "--setup") {
     }
     & $Py -m pip install --upgrade pip
     & $Py -m pip install -e "$Root[windows]"
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "Setup failed during pip install. See the error above and retry."
+        exit 1
+    }
     Write-Host "Setup done. Model weights are NOT downloaded; see WINDOWS.md."
     exit 0
 }
