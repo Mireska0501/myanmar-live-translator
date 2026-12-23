@@ -597,6 +597,8 @@ unreachable.
 
 ## 6. Recent changes (newest first)
 
+- **2026-12-23 — 🪪 GitHub commit attribution fix (commits credited to `kowinhtike`)**: user reported that the Claude for Open Source form's "contributed repositories" picker did not list `kowinhtike/myanmar-live-translator`. Root cause: repo is owned by `kowinhtike` but all 28 commits were authored with `kyanpmm@gmail.com`, which GitHub links to the second account `itbywinhtike` (`contributors` = `[('itbywinhtike', 28)]`, 0 commits attributed to `kowinhtike`; other `kowinhtike` repos use `129348914+kowinhtike@users.noreply.github.com`). Fix: repo-local `git config user.name "Win Htike"` + `user.email "129348914+kowinhtike@users.noreply.github.com"` (global config left untouched) and a new commit authored under that identity so GitHub credits `kowinhtike` on this repo. No history rewrite / force-push (forks untouched). **Committed/pushed 2026-12-23 (<hash>).**
+
 - **2026-12-23 — 📦 PyPI publish 0.1.0 (live)**: user asked to publish with the
   token they put in `.env` (`pi_token` — read into `UV_PUBLISH_TOKEN` for the
   command only, never printed; `.env` is git-ignored). First upload was
