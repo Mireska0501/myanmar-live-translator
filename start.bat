@@ -1,9 +1,9 @@
 @echo off
 REM Windows launcher for Myanmar Live Translator (port).
-REM   live.bat                -> Gradio GUI (http://127.0.0.1:7860)
-REM   live.bat --direction my2en -> CLI run with those args
-REM   live.bat --list-devices -> CLI device list
-REM   live.bat --setup        -> create parent venv + install packages
+REM   start.bat                -> Gradio GUI (http://127.0.0.1:7860)
+REM   start.bat --direction my2en -> CLI run with those args
+REM   start.bat --list-devices -> CLI device list
+REM   start.bat --setup        -> create parent venv + install packages
 REM Works from any directory: paths are resolved relative to this script.
 setlocal
 set "ROOT=%~dp0"
@@ -18,7 +18,7 @@ if "%~1"=="-h" goto :usage
 
 if not exist "%PY%" (
   echo Python venv not found: %PY%
-  echo Run: live.bat --setup
+  echo Run: start.bat --setup
   exit /b 1
 )
 set "PYTHONPATH=%ROOT%\src"
@@ -33,8 +33,8 @@ exit /b %ERRORLEVEL%
 :setup
 where py >nul 2>nul
 if %ERRORLEVEL% neq 0 (
-  echo Python launcher 'py' not found. Install Python 3.11+ from python.org
-  echo (tick "Add python.exe to PATH") and run live.bat --setup again.
+  echo Python launcher 'py' not found. Install Python 3.11+ from python.org,
+  echo tick "Add python.exe to PATH", then run start.bat --setup again.
   exit /b 1
 )
 if not exist "%VENV%\Scripts\python.exe" (
@@ -48,9 +48,9 @@ exit /b 0
 :usage
 echo Myanmar Live Translator - Windows launcher
 echo.
-echo   live.bat                       Start GUI (default)
-echo   live.bat --direction my2en     CLI: Myanmar -^> English
-echo   live.bat --list-devices        CLI: list audio devices
-echo   live.bat --setup               Create venv + install Python packages
-echo   live.bat --help                This help
+echo   start.bat                       Start GUI (default)
+echo   start.bat --direction my2en     CLI: Myanmar -^> English
+echo   start.bat --list-devices        CLI: list audio devices
+echo   start.bat --setup               Create venv + install Python packages
+echo   start.bat --help                This help
 exit /b 0
